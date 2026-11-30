@@ -4392,6 +4392,7 @@ async function setupAccountTotp(id, btn) {
     planStatusRevision = '';
     await loadAccounts();
     await pollAccountPlanStatuses();
+    pollTotpSetupStatuses([id]);
   } catch (err) {
     showToast('开启 2FA 失败: ' + err.message);
   } finally {
@@ -4427,12 +4428,29 @@ async function setupSelectedTotp() {
     planStatusRevision = '';
     await loadAccounts();
     await pollAccountPlanStatuses();
+    pollTotpSetupStatuses((r.started || []).map(item => Number(item.id)).filter(Boolean));
   } catch (err) {
     showToast('批量开启 2FA 失败: ' + err.message);
   } finally {
     btn.textContent = oldText;
     updateAccountSelectionUi();
   }
+}
+
+// 2FA 使用独立后台队列，套餐状态轮询不会带回 totp_setup_status。
+// 入队后单独刷新账号列表，避免失败后页面一直停留在“开启中”。
+function pollTotpSetupStatuses(ids) {
+  const wanted = new Set((ids || []).map(Number).filter(Boolean));
+  if (!wanted.size) return;
+  const startedAt = Date.now();
+  const timer = setInterval(async () => {
+    try {
+      await loadAccounts();
+      const pending = ACCOUNTS.some(row => wanted.has(Number(row.id)) && ['queued', 'running'].includes(String(row.totp_setup_status || '').toLowerCase()));
+      if (!pending || Date.now() - startedAt > 10 * 60 * 1000) clearInterval(timer);
+    } catch (_) {}
+  }, 3000);
+  setTimeout(() => clearInterval(timer), 10 * 60 * 1000 + 1000);
 }
 
 async function copySelectedAccountLines() {
