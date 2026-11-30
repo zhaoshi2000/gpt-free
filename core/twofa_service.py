@@ -212,7 +212,10 @@ def _run_twofa(
         logger.info("[2FA] 完成：email=%s secret=%s...%s", email, secret[:4], secret[-4:])
         return {"ok": True, "status": "success", "totp_secret": secret, "message": "2FA 设置完成"}
     except Exception as exc:
-        result = {"ok": False, "status": "failed", "error": f"{type(exc).__name__}: {str(exc)[:500]}"}
+        error_text = f"{type(exc).__name__}: {str(exc)[:500]}"
+        result = {"ok": False, "status": "failed", "error": error_text}
+        if "account_deactivated" in error_text.lower():
+            result["message"] = "OpenAI 返回 account_deactivated：账号已停用，无法开启 2FA，请先查活或更换账号"
         try:
             db.update_account_totp_secret(account_id, result)
         except Exception:

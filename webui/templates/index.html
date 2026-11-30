@@ -3474,6 +3474,9 @@ function _totpCellV2(r) {
     const label = status === 'queued' ? '排队中' : '开启中';
     return `<div class="agent-token-cell"><span class="pill status-running"${titleAttr}>${label}</span></div>`;
   }
+  if (status === 'failed' && /account_deactivated/i.test(titleText)) {
+    return `<div class="agent-token-cell"><span class="pill status-failed"${titleAttr}>账号已停用</span></div>`;
+  }
   const btnTitle = titleText ? ` title="${esc(titleText)}"` : ` title="为该账号开启 2FA，并把 TOTP 密钥写回账号信息"`;
   const btn = r.has_access_token
     ? `<button type="button" class="acc-v2-twofa-btn" data-account-totp-setup="${esc(r.id)}"${btnTitle}>开启2FA</button>`
