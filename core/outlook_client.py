@@ -70,6 +70,11 @@ class OutlookAccount:
     refresh_token: str
     recovery_email: str = ""  # 可选：恢复邮箱
     recovery_code: str = ""   # 可选：恢复码
+    fetch_mode: str = "oauth"
+    recovery_password: str = ""
+    recovery_webmail_url: str = ""
+    recovery_imap_host: str = ""
+    recovery_imap_port: int = 993
 
 
 class OutlookClientError(RuntimeError):
@@ -275,6 +280,12 @@ def pick_account() -> OutlookAccount:
         password=row["password"],
         client_id=row["client_id"],
         refresh_token=row["refresh_token"],
+        recovery_email=str(row.get("recovery_email") or ""),
+        fetch_mode=str(row.get("fetch_mode") or "oauth"),
+        recovery_password=str(row.get("recovery_password") or ""),
+        recovery_webmail_url=str(row.get("recovery_webmail_url") or ""),
+        recovery_imap_host=str(row.get("recovery_imap_host") or ""),
+        recovery_imap_port=int(row.get("recovery_imap_port") or 993),
     )
     _CONTEXT_CACHE[_cache_key(account.email)] = account
     logger.info(f"[Outlook] 选中账号: {account.email}（DB id={row['id']}）")
@@ -325,7 +336,11 @@ def get_account_context(email: str) -> OutlookAccount | None:
     password = _first_value("password")
     client_id = _first_value("client_id", "clientId")
     refresh_token = _first_value("refresh_token", "refreshToken")
-    if not (email_value and password and client_id and refresh_token):
+    fetch_mode = _first_value("fetch_mode") or "oauth"
+    password_recovery = fetch_mode in {"password_recovery", "browser"}
+    if not (email_value and password):
+        return None
+    if not password_recovery and not (client_id and refresh_token):
         return None
     account = OutlookAccount(
         email=email_value,
@@ -334,6 +349,11 @@ def get_account_context(email: str) -> OutlookAccount | None:
         refresh_token=refresh_token,
         recovery_email=_first_value("recovery_email"),
         recovery_code=_first_value("recovery_code"),
+        fetch_mode=fetch_mode,
+        recovery_password=_first_value("recovery_password"),
+        recovery_webmail_url=_first_value("recovery_webmail_url"),
+        recovery_imap_host=_first_value("recovery_imap_host"),
+        recovery_imap_port=int(_first_value("recovery_imap_port") or 993),
     )
     _CONTEXT_CACHE[cache_key] = account
     return account
@@ -1001,6 +1021,18 @@ def fetch_latest_otp(
     account = get_account_context(email)
     if account is None:
         raise OutlookClientError(f"未找到 {email} 的账号上下文，无法取 OTP")
+
+    if str(account.fetch_mode or "oauth").lower() in {"password_recovery", "browser"}:
+        from core.outlook_password_client import fetch_latest_otp_via_password
+        return fetch_latest_otp_via_password(
+            account,
+            after_ts=after_ts,
+            max_wait=max_wait,
+            poll_interval=poll_interval,
+            subject_includes=subject_includes,
+            subject_excludes=subject_excludes,
+            stop_requested=lambda: (_check_task_stop() or False),
+        )
 
     deadline = time.time() + (max_wait or _email_cfg.OTP_MAX_WAIT)
     interval = poll_interval or _email_cfg.OTP_POLL_INTERVAL

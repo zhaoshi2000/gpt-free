@@ -19,11 +19,38 @@ EMAIL_SOURCE 支持单个或多个来源：
 """
 import logging
 import json
+import threading
+from contextlib import contextmanager
 from typing import Iterable
 
 logger = logging.getLogger(__name__)
 
 _VALID_SOURCES = ("outlook", "generic_api", "imap", "cloudflare_domain", "cloudflare", "gptmail", "mailnest", "cloudmail", "remail", "xigua", "mailcode")
+_SOURCE_OVERRIDE = threading.local()
+
+
+@contextmanager
+def email_source_override(value):
+    """Temporarily bind an email source to the current registration worker.
+
+    The Web UI can submit batches using different sources.  A thread-local
+    override keeps each queued job tied to the source saved on that job rather
+    than re-reading the process-wide EMAIL_SOURCE setting when it eventually
+    starts running.
+    """
+    sentinel = object()
+    previous = getattr(_SOURCE_OVERRIDE, "value", sentinel)
+    _SOURCE_OVERRIDE.value = value
+    try:
+        yield
+    finally:
+        if previous is sentinel:
+            try:
+                del _SOURCE_OVERRIDE.value
+            except AttributeError:
+                pass
+        else:
+            _SOURCE_OVERRIDE.value = previous
 
 
 def get_saved_email_context_metadata(email: str, source: str) -> dict:
@@ -72,8 +99,10 @@ def get_email_context_metadata(email: str, source: str | None) -> dict:
 def parse_email_sources(value=None) -> list[str]:
     """把 EMAIL_SOURCE 解析为有序来源列表，去重并过滤空值。"""
     if value is None:
-        from config import email as _email_cfg
-        value = _email_cfg.EMAIL_SOURCE
+        value = getattr(_SOURCE_OVERRIDE, "value", None)
+        if value is None:
+            from config import email as _email_cfg
+            value = _email_cfg.EMAIL_SOURCE
     if isinstance(value, str):
         raw = value.replace(";", ",").replace("|", ",").split(",")
     elif isinstance(value, Iterable):

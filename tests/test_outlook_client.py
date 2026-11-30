@@ -101,6 +101,28 @@ class OutlookClientContextTests(unittest.TestCase):
         get_outlook_by_email.assert_called_once_with("pool@outlook.test")
         get_account_by_email.assert_called_once_with("pool@outlook.test")
 
+    @patch("core.db.get_account_by_email", return_value=None)
+    @patch("core.db.get_outlook_by_email", return_value={
+        "email": "mail@outlook.test",
+        "password": "mail-password",
+        "client_id": "",
+        "refresh_token": "",
+        "fetch_mode": "password_recovery",
+        "recovery_email": "helper@astrogate.sbs",
+        "recovery_password": "helper-password",
+        "recovery_webmail_url": "https://mail.astrogate.sbs/",
+        "recovery_imap_host": "mail.astrogate.sbs",
+        "recovery_imap_port": 993,
+    })
+    def test_password_recovery_mode_does_not_require_oauth_tokens(
+        self, get_outlook_by_email, get_account_by_email
+    ):
+        account = outlook_client.get_account_context("mail@outlook.test")
+        self.assertIsNotNone(account)
+        self.assertEqual(account.fetch_mode, "password_recovery")
+        self.assertEqual(account.recovery_email, "helper@astrogate.sbs")
+        self.assertEqual(account.recovery_imap_host, "mail.astrogate.sbs")
+
 
 if __name__ == "__main__":
     unittest.main()

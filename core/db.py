@@ -669,6 +669,15 @@ def _next_id(items: list[dict]) -> int:
 
 
 def _outlook_line(row: dict) -> str:
+    if str(row.get("fetch_mode") or "").strip().lower() in {"password_recovery", "browser"}:
+        return "----".join([
+            row.get("email") or "",
+            row.get("password") or "",
+            row.get("recovery_email") or "",
+            row.get("recovery_password") or "",
+            row.get("recovery_imap_host") or "",
+            str(row.get("recovery_imap_port") or 993),
+        ])
     return "----".join([
         row.get("email") or "",
         row.get("password") or "",
@@ -1241,6 +1250,12 @@ def insert_account(
             row["password"] = outlook_row.get("password")
             row["client_id"] = outlook_row.get("client_id")
             row["refresh_token"] = outlook_row.get("refresh_token")
+            for key in (
+                "fetch_mode", "recovery_email", "recovery_password",
+                "recovery_webmail_url", "recovery_imap_host", "recovery_imap_port",
+            ):
+                if outlook_row.get(key) not in (None, ""):
+                    row[key] = outlook_row.get(key)
             row["original_email_line"] = _outlook_line(outlook_row)
             outlook_row["status"] = "used"
             outlook_row["used_at"] = outlook_row.get("used_at") or _now()
@@ -2576,6 +2591,12 @@ def import_outlook_accounts(records: list[dict]) -> tuple[int, int]:
                 "password": (raw.get("password") or "").strip(),
                 "client_id": (raw.get("client_id") or raw.get("clientId") or "").strip(),
                 "refresh_token": (raw.get("refresh_token") or raw.get("refreshToken") or "").strip(),
+                "fetch_mode": (raw.get("fetch_mode") or "oauth").strip().lower(),
+                "recovery_email": (raw.get("recovery_email") or "").strip(),
+                "recovery_password": (raw.get("recovery_password") or "").strip(),
+                "recovery_webmail_url": (raw.get("recovery_webmail_url") or "").strip(),
+                "recovery_imap_host": (raw.get("recovery_imap_host") or "").strip(),
+                "recovery_imap_port": int(raw.get("recovery_imap_port") or 993),
                 "status": "available",
                 "used_at": None,
                 "note": None,
@@ -2683,9 +2704,19 @@ def import_registered_email_accounts(records: list[dict], source: str | None) ->
                 password = (raw.get("password") or "").strip()
                 client_id = (raw.get("client_id") or raw.get("clientId") or "").strip()
                 refresh_token = (raw.get("refresh_token") or raw.get("refreshToken") or "").strip()
-                if not (password and client_id and refresh_token):
+                fetch_mode = (raw.get("fetch_mode") or "oauth").strip().lower()
+                password_recovery = fetch_mode in {"password_recovery", "browser"}
+                if not password or (not password_recovery and not (client_id and refresh_token)):
                     skipped += 1
                     continue
+                extra_outlook = {
+                    "fetch_mode": fetch_mode,
+                    "recovery_email": (raw.get("recovery_email") or "").strip(),
+                    "recovery_password": (raw.get("recovery_password") or "").strip(),
+                    "recovery_webmail_url": (raw.get("recovery_webmail_url") or "").strip(),
+                    "recovery_imap_host": (raw.get("recovery_imap_host") or "").strip(),
+                    "recovery_imap_port": int(raw.get("recovery_imap_port") or 993),
+                }
                 pool_row = _find_by_email(outlook_rows, email)
                 if pool_row is None:
                     pool_row = {
@@ -2694,6 +2725,7 @@ def import_registered_email_accounts(records: list[dict], source: str | None) ->
                         "password": password,
                         "client_id": client_id,
                         "refresh_token": refresh_token,
+                        **extra_outlook,
                         "status": "used",
                         "used_at": now,
                         "note": "导入为已注册账号，用于 Codex 授权",
@@ -2704,6 +2736,7 @@ def import_registered_email_accounts(records: list[dict], source: str | None) ->
                     pool_row["password"] = password or pool_row.get("password")
                     pool_row["client_id"] = client_id or pool_row.get("client_id")
                     pool_row["refresh_token"] = refresh_token or pool_row.get("refresh_token")
+                    pool_row.update(extra_outlook)
                 pool_row["status"] = "used"
                 pool_row["used_at"] = pool_row.get("used_at") or now
                 pool_row["completed_at"] = pool_row.get("completed_at") or now
@@ -2737,6 +2770,11 @@ def import_registered_email_accounts(records: list[dict], source: str | None) ->
                 account["password"] = pool_row.get("password")
                 account["client_id"] = pool_row.get("client_id")
                 account["refresh_token"] = pool_row.get("refresh_token")
+                for key in (
+                    "fetch_mode", "recovery_email", "recovery_password",
+                    "recovery_webmail_url", "recovery_imap_host", "recovery_imap_port",
+                ):
+                    account[key] = pool_row.get(key)
             account["copy_line"] = _account_line(account)
             accounts.append(account)
 

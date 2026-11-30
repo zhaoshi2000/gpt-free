@@ -1684,14 +1684,15 @@ def create_app(auth_code: str | None = None) -> Flask:
     def api_outlook_import():
         """
         粘贴文本导入邮箱素材。
-        Outlook：email----password----clientId----refreshToken
+        Outlook OAuth：email----password----clientId----refreshToken
+        Outlook 密码登录：email----password----recoveryEmail----recoveryPassword[----imapHost----imapPort]
         通用 API：email----code_url
         通用 IMAP：email----password 或 email:password；服务器/端口/SSL 单独传入
         分隔符兼容 ---- 与 ====。
         """
         data = request.get_json(silent=True) or {}
         source = (data.get("source") or data.get("type") or "").strip()
-        if source not in ("outlook", "generic_api", "imap"):
+        if source not in ("outlook", "outlook_password", "generic_api", "imap"):
             return jsonify({"ok": False, "error": "导入时请选择具体类型：Outlook、通用 API 或通用 IMAP"}), 400
         text = data.get("text") or ""
         as_registered = bool(data.get("as_registered", False))
@@ -1702,6 +1703,12 @@ def create_app(auth_code: str | None = None) -> Flask:
             imap_port = 0
         imap_ssl_raw = data.get("imap_ssl", True)
         imap_ssl = imap_ssl_raw if isinstance(imap_ssl_raw, bool) else str(imap_ssl_raw).strip().lower() not in {"0", "false", "no", "off"}
+        recovery_webmail_url = str(data.get("recovery_webmail_url") or "").strip()
+        recovery_imap_host = str(data.get("recovery_imap_host") or "").strip()
+        try:
+            recovery_imap_port = int(data.get("recovery_imap_port") or 993)
+        except (TypeError, ValueError):
+            recovery_imap_port = 0
         if source == "imap" and (not imap_server or not (1 <= imap_port <= 65535)):
             return jsonify({"ok": False, "error": "通用 IMAP 导入必须填写有效的服务器和端口"}), 400
         records = []
@@ -1731,6 +1738,36 @@ def create_app(auth_code: str | None = None) -> Flask:
                     "totp_secret": parts[3] if len(parts) > 3 else "",
                 })
                 continue
+            if source == "outlook_password":
+                if len(parts) < 4 or not all(parts[:4]):
+                    continue
+                recovery_email = parts[2]
+                recovery_domain = recovery_email.rsplit("@", 1)[-1].lower() if "@" in recovery_email else ""
+                webmail_url = recovery_webmail_url
+                host = parts[4] if len(parts) > 4 else recovery_imap_host
+                port_raw = parts[5] if len(parts) > 5 else recovery_imap_port
+                try:
+                    port = int(port_raw or 993)
+                except (TypeError, ValueError):
+                    continue
+                if not webmail_url:
+                    if recovery_domain == "pyyemail.cc":
+                        webmail_url = "https://pyyemail.cc/"
+                    elif recovery_domain == "astrogate.sbs":
+                        webmail_url = "https://mail.astrogate.sbs/"
+                if not host and recovery_domain == "astrogate.sbs":
+                    host = "mail.astrogate.sbs"
+                records.append({
+                    "email": parts[0], "password": parts[1],
+                    "client_id": "", "refresh_token": "",
+                    "fetch_mode": "password_recovery",
+                    "recovery_email": recovery_email,
+                    "recovery_password": parts[3],
+                    "recovery_webmail_url": webmail_url,
+                    "recovery_imap_host": host,
+                    "recovery_imap_port": port,
+                })
+                continue
             if source == "imap":
                 if len(parts) < 2 or not parts[0] or not parts[1]:
                     continue
@@ -1756,7 +1793,9 @@ def create_app(auth_code: str | None = None) -> Flask:
                     "4 段：email----password----clientId----refreshToken")
             return jsonify({"ok": False, "error": f"未解析到有效邮箱行（需 {need}，---- 或 ==== 分隔）"}), 400
         if as_registered:
-            inserted, skipped = db.import_registered_email_accounts(records, source=source)
+            inserted, skipped = db.import_registered_email_accounts(
+                records, source="outlook" if source == "outlook_password" else source
+            )
         elif source == "generic_api":
             inserted, skipped = db.import_generic_api_emails(records)
         elif source == "imap":
@@ -2636,7 +2675,9 @@ def create_app(auth_code: str | None = None) -> Flask:
                 "warning": f"手动 OTP 模式：将使用 {reg_email}；验证码请在任务页提交",
                 "workers": workers,
             })
-        sources = parse_email_sources(_email_cfg.EMAIL_SOURCE)
+        requested_email_source = str(data.get("email_source") or "").strip()
+        sources = parse_email_sources(requested_email_source or _email_cfg.EMAIL_SOURCE)
+        selected_email_source = ",".join(sources)
         if "gptmail" in sources:
             api_key = str(getattr(_email_cfg, "GPTMAIL_API_KEY", "") or "").strip()
             if not api_key:
@@ -2762,7 +2803,10 @@ def create_app(auth_code: str | None = None) -> Flask:
             warning = ""
             if pool.get("available", 0) < count:
                 warning = f"可用邮箱仅 {pool.get('available', 0)} 个，少于任务数 {count}，不足的会失败"
-        jobs = svc.submit_registration(count=count, workers=workers)
+        submit_kwargs = {"count": count, "workers": workers}
+        if requested_email_source:
+            submit_kwargs["email_source"] = selected_email_source
+        jobs = svc.submit_registration(**submit_kwargs)
         return jsonify({"ok": True, "submitted": len(jobs), "jobs": jobs, "warning": warning, "workers": workers})
 
     @app.get("/api/manual-otp/waiting")

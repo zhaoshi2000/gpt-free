@@ -59,6 +59,39 @@ class WebUiOutlookImportTests(unittest.TestCase):
             self.assertEqual(row["refresh_token"], "refresh-token")
             self.assertEqual(row["status"], "available")
 
+    def test_webui_imports_password_recovery_outlook_and_keeps_oauth_mode(self):
+        with tempfile.TemporaryDirectory() as td, patch.multiple(
+            db, **self._storage_patches(Path(td))
+        ):
+            client = create_app(auth_code="test-auth").test_client()
+            password_response = client.post(
+                "/api/outlook/import",
+                json={
+                    "source": "outlook_password",
+                    "text": "mail@outlook.test----mail-pass----helper@astrogate.sbs----helper-pass",
+                },
+                headers={"X-Auth-Code": "test-auth"},
+            )
+            oauth_response = client.post(
+                "/api/outlook/import",
+                json={
+                    "source": "outlook",
+                    "text": "oauth@outlook.test----mail-pass----client-id----refresh-token",
+                },
+                headers={"X-Auth-Code": "test-auth"},
+            )
+
+            self.assertEqual(password_response.status_code, 200)
+            self.assertEqual(oauth_response.status_code, 200)
+            password_row = db.get_outlook_by_email("mail@outlook.test")
+            self.assertEqual(password_row["fetch_mode"], "password_recovery")
+            self.assertEqual(password_row["recovery_email"], "helper@astrogate.sbs")
+            self.assertEqual(password_row["recovery_webmail_url"], "https://mail.astrogate.sbs/")
+            self.assertEqual(password_row["recovery_imap_host"], "mail.astrogate.sbs")
+            oauth_row = db.get_outlook_by_email("oauth@outlook.test")
+            self.assertEqual(oauth_row["fetch_mode"], "oauth")
+            self.assertEqual(oauth_row["client_id"], "client-id")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -330,13 +330,15 @@ def _run_one_job(job_id: int, log_file: str) -> None:
                     db.update_job(job_id, email=email)
                     log_logger.info(f"[Job {job_id}] 页面已找到邮箱输入框，已分配邮箱: {email}")
 
-            result = run_registration(
-                email=email,
-                name=name,
-                birthday=birthday,
-                on_email_acquired=_on_email_acquired,
-                **({"resume_registration": True} if resume else {}),
-            )
+            from core.email_provider import email_source_override
+            with email_source_override(job.get("email_source")):
+                result = run_registration(
+                    email=email,
+                    name=name,
+                    birthday=birthday,
+                    on_email_acquired=_on_email_acquired,
+                    **({"resume_registration": True} if resume else {}),
+                )
             if is_stop_requested(job_id):
                 _release_unconsumed_job_email(email, "用户手动停止")
                 _finish_active_job(
@@ -474,7 +476,7 @@ def _run_codex_retry_job(job_id: int, log_file: str, email: str, account_id: int
 def submit_registration(count: int = 1, email_source: str | None = None, workers: int | None = None) -> list[dict]:
     """
     创建 N 个注册任务并提交到线程池。
-    email_source 仅记录到 DB；实际邮箱来源固定为 Outlook 账号池。
+    email_source 会保存到任务，并在该任务工作线程中作为邮箱来源使用。
 
     Returns:
         N 个新创建的 job dict
