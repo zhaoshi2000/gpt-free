@@ -781,6 +781,23 @@ EDITABLE_FIELDS = [
         "key": "PLAN_CHECK_JITTER", "file": "proxy.py", "type": "float", "group": "代理池",
         "label": "套餐/Agent请求随机抖动(秒)", "help": "在查套餐和生成 Agent Token 的最小间隔上增加随机延迟，避免请求过于规律",
     },
+    # ---- 账号保活 ----
+    {
+        "key": "KEEPALIVE_ENABLED", "file": "keepalive.py", "type": "bool", "group": "账号保活",
+        "label": "启用自动保活", "help": "WebUI 启动后按周期把未归档账号加入查活队列并刷新最新 AT",
+    },
+    {
+        "key": "KEEPALIVE_INTERVAL_SECONDS", "file": "keepalive.py", "type": "int", "group": "账号保活",
+        "label": "保活间隔(秒)", "help": "两次全量保活的间隔，最小 300 秒；默认 86400 秒（每天一次）",
+    },
+    {
+        "key": "KEEPALIVE_INITIAL_DELAY_SECONDS", "file": "keepalive.py", "type": "int", "group": "账号保活",
+        "label": "首次执行延迟(秒)", "help": "WebUI 启动后等待多久再执行第一轮保活",
+    },
+    {
+        "key": "KEEPALIVE_INCLUDE_ARCHIVED", "file": "keepalive.py", "type": "bool", "group": "账号保活",
+        "label": "包含已归档账号", "help": "关闭时跳过已归档账号，建议保持关闭",
+    },
     # ---- 提链 ----
     {
         "key": "EXTRACT_LINK_API_BASE", "file": "extract_link.py", "type": "str", "group": "提链",

@@ -110,6 +110,7 @@ EMAIL_SOURCE = "outlook,generic_api,imap"
 - 动态调整注册线程数，提交后新任务立即使用最新值。
 - 批量补跑 Codex，补跑线程数每次提交即时生效。
 - 管理账号、邮箱池、Codex 凭证；账号页支持单个/批量换绑邮箱并指定新邮箱来源，换绑后同时展示原邮箱与当前邮箱，支持查看换绑日志，并自动查活刷新 AT。
+- 支持账号保活：在「配置 → 账号保活」开启后，WebUI 会按设定间隔将未归档账号加入现有查活队列，成功后刷新最新 AT；也可调用 `POST /api/accounts/keepalive`（`{"action":"run"}`）立即执行一轮。默认关闭、每天一次，避免首次升级后意外发起批量查活。
 - 邮箱池导入默认不创建账号；勾选“导入后默认视为注册成功账号”后，会将邮箱池标记为已用并同步显示在账号页，可直接批量补跑 Codex。
 - Roxy/Cloak 浏览器注册完成后统计整个浏览器会话的上传、下载和总流量，任务列表与账号扩展信息均会保存结果；Browser Use/Skyvern 云端浏览器不启用本地流量监听、资源拦截或 JS 覆盖率采集。
 - 配置页支持热加载，保存后无需重启。
@@ -883,6 +884,7 @@ REGISTER_PASSWORD = "你的固定密码"
 | `config/codex.py` | Codex OAuth、授权驱动、CPA 管理接口、接码平台 |
 | `config/email.py` | 邮箱来源、OTP 轮询、QQ IMAP、域名邮箱、Cloudflare Worker 临时邮箱 |
 | `config/proxy.py` | 代理池 |
+| `config/keepalive.py` | 账号保活开关、周期、首次延迟和归档账号策略 |
 | `config/register.py` | 默认邮箱、密码、显示名 |
 | `config/twofa.py` | 2FA 开关 |
 | `config/humanize.py` | 随机停顿/人工节奏 |

@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 from flask import Flask, Response, jsonify, make_response, render_template, request
 import pyotp
 
-from core import account_inspection_service, codex_retry_service, db, plan_check_service, extract_link_service, codex_agent_service, live_check_service
+from core import account_inspection_service, codex_retry_service, db, plan_check_service, extract_link_service, codex_agent_service, live_check_service, keepalive_service
 from webui.auth import init_auth, register_auth_routes
 from core import registration_service as svc
 from webui import config_editor
@@ -353,6 +353,9 @@ def create_app(auth_code: str | None = None) -> Flask:
             recovered_email_changes = db.recover_interrupted_email_changes()
             if recovered_email_changes:
                 logger.warning("已恢复 %s 个因 WebUI 重启中断的邮箱换绑状态", recovered_email_changes)
+
+    # 按配置启动单例保活调度器；默认关闭，开启后首次执行会延迟一段时间。
+    keepalive_service.start_if_enabled()
 
     # ----------------------------------------------------------
     # 页面
@@ -944,6 +947,27 @@ def create_app(auth_code: str | None = None) -> Flask:
             "skipped": skipped,
             "queue": live_check_service.queue_settings(),
         }), 202
+
+    @app.get("/api/accounts/keepalive")
+    def api_keepalive_status():
+        return jsonify({"ok": True, **keepalive_service.status()})
+
+    @app.post("/api/accounts/keepalive")
+    def api_keepalive_action():
+        data = request.get_json(silent=True) or {}
+        action = str(data.get("action") or "run").strip().lower()
+        if action == "start":
+            started = keepalive_service.start()
+            return jsonify({"ok": True, "started": started, **keepalive_service.status()})
+        if action == "stop":
+            stopped = keepalive_service.stop()
+            return jsonify({"ok": True, "stopped": stopped, **keepalive_service.status()})
+        if action in {"run", "now", "once"}:
+            result = keepalive_service.run_cycle(
+                include_archived=data.get("include_archived") if "include_archived" in data else None,
+            )
+            return jsonify(result), 202 if result.get("ok") or result.get("busy") else 500
+        return jsonify({"ok": False, "error": "action 仅支持 start/stop/run"}), 400
 
 
     @app.post("/api/accounts/check-plan")
