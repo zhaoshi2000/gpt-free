@@ -1704,6 +1704,51 @@ def create_app(auth_code: str | None = None) -> Flask:
         )
         return jsonify(result["items"])
 
+    @app.get("/api/outlook/otp")
+    def api_outlook_otp():
+        """快速读取邮箱池中最近一封 OpenAI 验证码，不创建注册任务。"""
+        email = str(request.args.get("email") or "").strip()
+        requested_source = str(request.args.get("source") or "all").strip().lower()
+        if not email:
+            return jsonify({"ok": False, "error": "email 为空"}), 400
+        if requested_source not in _POOL_SOURCE_VALUES:
+            return jsonify({"ok": False, "error": "邮箱来源非法"}), 400
+
+        # 先从统一邮箱池解析真实来源；source=all 时不能把配置默认来源
+        # 错当成 Outlook，否则同名 IMAP/API 邮箱会取错凭证。
+        result = db.list_email_pool_page(
+            source="all" if requested_source == "all" else requested_source,
+            status=None,
+            q=email,
+            limit=50,
+            offset=0,
+        )
+        row = next(
+            (item for item in (result.get("items") or [])
+             if str(item.get("email") or "").strip().casefold() == email.casefold()),
+            None,
+        )
+        if not row:
+            return jsonify({"ok": False, "error": "邮箱池中找不到该邮箱"}), 404
+        source = str(row.get("source") or requested_source).strip().lower()
+        try:
+            from core.email_provider import wait_for_otp
+            # after_ts=0 明确允许读取最近一封已存在邮件；settle=0 只做一次
+            # 快速查询，不改变注册流程的等待/去重策略。
+            code = wait_for_otp(
+                email,
+                after_ts=0,
+                max_wait=3,
+                poll_interval=1,
+                settle_seconds=0,
+                email_source=source,
+                force_service=True,
+            )
+        except Exception as exc:
+            logger.info("[邮箱池] 快速取码失败 email=%s source=%s: %s: %s", email, source, type(exc).__name__, str(exc)[:180])
+            return jsonify({"ok": False, "error": f"暂未读取到验证码：{str(exc)[:220]}"}), 404
+        return jsonify({"ok": True, "email": email, "source": source, "code": str(code or "")})
+
     @app.post("/api/outlook/import")
     def api_outlook_import():
         """

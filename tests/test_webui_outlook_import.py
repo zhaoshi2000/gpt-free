@@ -76,6 +76,28 @@ class WebUiOutlookImportTests(unittest.TestCase):
             self.assertIsNotNone(db.get_outlook_by_email("quoted@outlook.test"))
             self.assertIsNone(db.get_outlook_by_email('\"quoted@outlook.test'))
 
+    @patch("webui.app.db.list_email_pool_page")
+    @patch("core.email_provider.wait_for_otp", return_value="654321")
+    def test_webui_quick_otp_reads_latest_code(self, wait_for_otp, list_page):
+        list_page.return_value = {
+            "items": [{"email": "user@outlook.test", "source": "outlook"}],
+            "total": 1,
+        }
+        with tempfile.TemporaryDirectory() as td, patch.multiple(
+            db, **self._storage_patches(Path(td))
+        ):
+            client = create_app(auth_code="test-auth").test_client()
+            response = client.get(
+                "/api/outlook/otp?email=user%40outlook.test&source=all",
+                headers={"X-Auth-Code": "test-auth"},
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json()["code"], "654321")
+            kwargs = wait_for_otp.call_args.kwargs
+            self.assertEqual(kwargs["email_source"], "outlook")
+            self.assertTrue(kwargs["force_service"])
+            self.assertEqual(wait_for_otp.call_args.args[0], "user@outlook.test")
+
     def test_webui_imports_password_recovery_outlook_and_keeps_oauth_mode(self):
         with tempfile.TemporaryDirectory() as td, patch.multiple(
             db, **self._storage_patches(Path(td))

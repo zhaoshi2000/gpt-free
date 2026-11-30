@@ -5434,6 +5434,7 @@ function renderOutlook() {
       <td class="col-actions">
         <div class="acc-v2-actions">
           ${cbtn('复制邮箱', r.copy_line, 'primary')}
+          <button type="button" data-pool-act="otp" data-email="${email}" data-source="${src}" title="读取最近一封 OpenAI 验证码并复制">查验证码</button>
           <button type="button" class="danger" data-pool-act="delete" data-email="${email}" data-source="${src}" title="删除邮箱素材">删除</button>
           <div class="acc-v2-more">
             <button type="button" class="acc-v2-more-btn" data-outlook-more-toggle aria-haspopup="true">更多</button>
@@ -5515,6 +5516,17 @@ async function onOutlookBodyClick(e) {
   const { poolAct, email } = t.dataset;
   const source = t.dataset.source || getPoolSource();
   try {
+    if (poolAct === 'otp') {
+      t.disabled = true;
+      try {
+        const r = await api(`/api/outlook/otp?email=${encodeURIComponent(email)}&source=${encodeURIComponent(source)}`);
+        await copyText(r.code);
+        showToast(`验证码：${r.code}（已复制）`);
+      } finally {
+        t.disabled = false;
+      }
+      return;
+    }
     if (poolAct === 'delete') {
       if (!confirm(`确定从邮箱池删除 ${email}？此操作不可撤销。`)) return;
       const r = await api('/api/outlook/delete', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({email, source}) });

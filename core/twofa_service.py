@@ -8,6 +8,7 @@ import threading
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlparse, urlunparse
 
 from config import email as _email_cfg
 from config import twofa as _twofa_cfg
@@ -78,6 +79,20 @@ def _normalize_proxy(proxy: str | None) -> str | None:
         return None
     low = text.lower()
     if low.startswith(("http://", "https://", "socks5://", "socks5h://", "socks4://", "socks4a://")):
+        # Camoufox stores the proxy-pool *target* on the account.  With a
+        # local mixed proxy (the common 127.0.0.1:7897 setup), the target may
+        # be labelled ``socks5://`` even though that port only exposes the
+        # HTTP CONNECT interface.  Browser automation succeeds through its
+        # relay, while the protocol-only 2FA session fails during TLS with
+        # curl error 35.  Keep remote SOCKS proxies untouched and normalize
+        # only loopback mixed-port targets for this 2FA path.
+        try:
+            parsed = urlparse(text)
+            host = (parsed.hostname or "").strip().lower()
+            if host in {"127.0.0.1", "localhost", "::1"} and parsed.scheme.lower() in {"socks4", "socks4a", "socks5", "socks5h"}:
+                return urlunparse(parsed._replace(scheme="http"))
+        except Exception:
+            pass
         return text
     return None
 
@@ -90,7 +105,11 @@ def _resolve_twofa_proxy(proxy: str | None):
     if mode == "pool":
         from core.proxy_chain import open_proxy_pool_proxy
         transport, relay = open_proxy_pool_proxy(None)
-        return transport or None, relay, "pool"
+        # A Camoufox registration can persist the local mixed-port target
+        # (for example ``socks5://127.0.0.1:7897``).  Normalize that target
+        # before the protocol client opens TLS; remote SOCKS endpoints remain
+        # unchanged by _normalize_proxy.
+        return _normalize_proxy(transport) or None, relay, "pool"
     target = _normalize_proxy(proxy)
     if not target:
         # 没有可复用的目标代理时交给 BrowserSession 从代理池选择；
@@ -99,6 +118,8 @@ def _resolve_twofa_proxy(proxy: str | None):
     from core.proxy_chain import open_proxy_pool_proxy
 
     transport, relay = open_proxy_pool_proxy(target)
+    if relay is None:
+        transport = _normalize_proxy(transport)
     return transport, relay, "saved"
 
 

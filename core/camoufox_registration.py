@@ -9,12 +9,13 @@ from typing import Callable
 
 from config import camoufox as _cfg
 from config import twofa as _twofa_cfg
-from core.account_export import save_account_data, post_register_dwell
+from core.account_export import save_account_data, post_register_dwell, setup_2fa
 from core.browser_data_saver import BrowserDataSaver
 from core.browser_traffic import PlaywrightTrafficTracker, merge_proxy_transport_traffic
 from core.camoufox_driver import build_camoufox_driver
 from core.email_provider import acquire_email_after_input, wait_for_otp, resolve_email_source
 from core.humanize import delay as human_delay
+from core.session import BrowserSession, close_browser_session
 
 # 复用 Roxy 注册流程里已维护好的页面操作函数。
 from core.roxy_registration import (  # noqa: F401
@@ -134,9 +135,42 @@ def run_camoufox_registration(
         access_token = session_info["accessToken"]
         logger.info("[Camoufox注册] 已拿到 accessToken：%s", email)
 
-        if _twofa_cfg.ENABLE_2FA:
-            logger.warning("[Camoufox注册] 当前 Camoufox + Playwright 自动化路径暂不执行 2FA 设置，已跳过")
         totp_secret = None
+        if _twofa_cfg.ENABLE_2FA:
+            # Camoufox owns the visible registration page, while the account
+            # MFA endpoints are still handled by the protocol client.  Do not
+            # revert the registration driver: create a short-lived protocol
+            # session for the 2FA step and keep the same proxy/fingerprint
+            # identity.  The resolver also fixes local mixed proxy targets
+            # persisted by Camoufox (socks5-labelled HTTP ports).
+            twofa_session = None
+            twofa_relay = None
+            try:
+                from core.twofa_service import _resolve_twofa_proxy
+                twofa_proxy, twofa_relay, _ = _resolve_twofa_proxy(proxy)
+                twofa_session = BrowserSession(
+                    proxy=twofa_proxy,
+                    fingerprint_seed=f"account:{str(email or '').strip().lower()}",
+                )
+                totp_secret = setup_2fa(
+                    twofa_session,
+                    email,
+                    access_token=access_token,
+                    prefer_inline=False,
+                )
+                logger.info("[Camoufox注册] 2FA 设置完成")
+            except Exception as exc:
+                logger.error("[Camoufox注册] 2FA 设置失败：%s: %s", type(exc).__name__, str(exc)[:300])
+                logger.debug("[Camoufox注册] 2FA 错误详情", exc_info=True)
+                logger.warning("[Camoufox注册] 将继续保存账号信息（不含 TOTP secret），可稍后在账号列表重试")
+            finally:
+                if twofa_session is not None:
+                    close_browser_session(twofa_session)
+                if twofa_relay is not None:
+                    try:
+                        twofa_relay.close()
+                    except Exception:
+                        pass
 
         codex_result = {
             "status": "skipped",

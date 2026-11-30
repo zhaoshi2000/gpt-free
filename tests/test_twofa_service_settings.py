@@ -8,6 +8,28 @@ from core import twofa_service
 
 
 class TwofaServiceSettingsTests(unittest.TestCase):
+    def test_normalize_proxy_uses_http_for_loopback_mixed_port(self):
+        self.assertEqual(
+            twofa_service._normalize_proxy("socks5://127.0.0.1:7897"),
+            "http://127.0.0.1:7897",
+        )
+        self.assertEqual(
+            twofa_service._normalize_proxy("socks5h://user:pass@localhost:7897"),
+            "http://user:pass@localhost:7897",
+        )
+
+    def test_normalize_proxy_keeps_remote_socks_proxy(self):
+        proxy = "socks5h://user:pass@proxy.example:443"
+        self.assertEqual(twofa_service._normalize_proxy(proxy), proxy)
+
+    def test_pool_mode_normalizes_local_mixed_port(self):
+        with patch.object(twofa_service._twofa_cfg, "TWOFA_PROXY_MODE", "pool"), \
+             patch("core.proxy_chain.open_proxy_pool_proxy", return_value=("socks5://127.0.0.1:7897", None)):
+            transport, relay, source = twofa_service._resolve_twofa_proxy(None)
+        self.assertEqual(transport, "http://127.0.0.1:7897")
+        self.assertIsNone(relay)
+        self.assertEqual(source, "pool")
+
     def test_executor_supports_runtime_configured_worker_count(self):
         settings = twofa_service.queue_settings()
 
