@@ -350,6 +350,16 @@ def _human_type_text(driver, el, value: str, *, clear: bool = True) -> None:
             "arguments[0].dispatchEvent(new Event('change', {bubbles:true}));",
             el,
         )
+        # Camoufox 的键盘人工化可能极少量交换相邻字符；React 重渲染也可能
+        # 把光标移走。输入完成后做一次值校验，异常时用原生 setter 纠正，避免
+        # 重试时继续在错误邮箱后追加内容。
+        actual = str(el.get_attribute("value") or "")
+        if actual != text:
+            logger.warning(
+                "%s 人工化输入值不一致，使用原生 setter 纠正：expected_len=%s actual_len=%s",
+                _log_prefix(driver), len(text), len(actual),
+            )
+            _set_element_value(driver, el, text)
     except Exception as exc:
         logger.debug("%s 人工化输入失败，回退 JS setter err=%s", _log_prefix(driver), exc)
         _set_element_value(driver, el, value)
@@ -836,6 +846,45 @@ def _submit_email_form_stable(driver, email: str) -> dict:
         return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
 
 
+def _submit_email_playwright_once(driver) -> bool:
+    """Playwright 适配器用真实元素点击单次提交。
+
+    元素必须作为 execute_script 的顶层返回值；ElementHandle 嵌在 dict 里不能
+    跨 Playwright evaluate 序列化，会退化成字符串而无法 click。
+    """
+    target = driver.execute_script(r"""
+    const visible = el => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
+      && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none'
+      && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+    const input = [...document.querySelectorAll('input[type="email"],input[name="email"],input[name="username"],input[autocomplete*="email"]')]
+      .find(visible);
+    if (!input || !String(input.value || '').includes('@')) return null;
+    const form = input.closest('form');
+    if (!form) return null;
+    const bad = /google|apple|microsoft|github|facebook|saml|sso|oauth|social|oidc|idp|provider|authorize|consent|grant|allow/;
+    const attrs = el => [el.id, el.name, el.type, el.getAttribute('data-testid'),
+      el.getAttribute('data-test-id'), el.getAttribute('data-provider'),
+      el.getAttribute('data-auth-provider'), el.getAttribute('aria-label'),
+      el.getAttribute('href'), el.getAttribute('formaction'), el.value, el.className]
+      .filter(Boolean).join(' ').toLowerCase();
+    const formId = form.getAttribute('id') || '';
+    const candidates = [
+      ...form.querySelectorAll('button,input[type="submit"]'),
+      ...(formId ? [...document.querySelectorAll(`button[form="${CSS.escape(formId)}"],input[type="submit"][form="${CSS.escape(formId)}"]`)] : [])
+    ].filter((el, idx, arr) => arr.indexOf(el) === idx)
+      .filter(el => visible(el) && !bad.test(attrs(el)) && !el.querySelector('img,svg,use'));
+    const target = candidates.find(el => String(el.getAttribute('type') || '').toLowerCase() === 'submit') || candidates[0] || null;
+    if (target) target.scrollIntoView({block:'center', inline:'nearest'});
+    return target;
+    """)
+    if not target or not hasattr(target, "click"):
+        return False
+    target.click()
+    time.sleep(0.8)
+    _assert_not_external_idp(driver, "Playwright 提交邮箱后")
+    return True
+
+
 def _submit_email_step(driver, email: str | None = None) -> None:
     # 不再优先走浏览器内 NextAuth fetch：
     # Roxy/Chrome 150 下 execute_async_script + fetch 偶发卡到 script timeout；
@@ -844,6 +893,19 @@ def _submit_email_step(driver, email: str | None = None) -> None:
     stable = _stabilize_email_input_before_submit(driver, email_value)
     logger.info("%s 邮箱提交前状态稳定：%s", _log_prefix(driver), stable)
     time.sleep(random.uniform(0.8, 1.8) if _browser_actions_enabled() else 0.4)
+
+    # Camoufox/Cloak 是 Playwright 适配器。不能复用下面为 Roxy/Chrome
+    # 卡顿场景准备的 JS ``setTimeout(Enter + click)`` 双提交：Firefox 会在
+    # 第一次认证 handoff 后再次处理 click，导致唯一页面直接关闭。Playwright
+    # 路径使用真实、安全定位后的元素点击，只提交一次。
+    driver_module = type(driver).__module__.lower()
+    if "camoufox_driver" in driver_module or "cloakbrowser_driver" in driver_module:
+        if _submit_email_playwright_once(driver):
+            logger.info("%s 已使用 Playwright 真实点击提交邮箱", _log_prefix(driver))
+            return
+        raise RuntimeError(
+            f"Playwright 无法安全定位邮箱提交按钮，state={_email_entry_state(driver)}"
+        )
 
     stable_submit = _submit_email_form_stable(driver, email_value)
     if stable_submit.get("ok"):
@@ -1835,7 +1897,9 @@ def _click_continue_with_password_if_present(driver) -> dict:
 def _fill_password_page_if_present(driver, email: str, timeout: int = 25) -> str | None:
     """邮箱提交后兼容 create-account/password。返回本次设置的 OpenAI 账号密码；未遇到密码页返回 None。"""
     end = time.time() + timeout
-    verification_wait_end = min(end, time.time() + 10)
+    driver_module = type(driver).__module__.lower()
+    playwright_adapter = "camoufox_driver" in driver_module or "cloakbrowser_driver" in driver_module
+    verification_wait_end = min(end, time.time() + (4 if playwright_adapter else 10))
     last = {}
     missing_element_refreshes = 0
     password_route_requested = False
@@ -1866,6 +1930,15 @@ def _fill_password_page_if_present(driver, email: str, timeout: int = 25) -> str
                     logger.info("%s 邮箱验证码页暂未找到“使用密码继续”，继续等待页面渲染：detail=%s", _log_prefix(driver), result)
                     time.sleep(0.5)
                     continue
+                if playwright_adapter:
+                    # 新版 OpenAI 的密码无关注册页已不再提供该入口。Playwright
+                    # 路径直接保留当前 OTP 页面，不能为了一个可选按钮反复刷新，
+                    # 否则会丢失本次 verification transaction。
+                    logger.info(
+                        "%s 当前验证码页无密码入口，保留页面并直接进入 OTP：detail=%s",
+                        _log_prefix(driver), result,
+                    )
+                    return None
                 if _refresh_after_missing_page_element(driver, "使用密码继续按钮", missing_element_refreshes):
                     missing_element_refreshes += 1
                     end = time.time() + timeout

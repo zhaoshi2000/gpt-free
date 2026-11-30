@@ -59,6 +59,23 @@ class WebUiOutlookImportTests(unittest.TestCase):
             self.assertEqual(row["refresh_token"], "refresh-token")
             self.assertEqual(row["status"], "available")
 
+    def test_webui_import_strips_clipboard_quote_from_email(self):
+        with tempfile.TemporaryDirectory() as td, patch.multiple(
+            db, **self._storage_patches(Path(td))
+        ):
+            client = create_app(auth_code="test-auth").test_client()
+            response = client.post(
+                "/api/outlook/import",
+                json={
+                    "source": "outlook",
+                    "text": '\"quoted@outlook.test----mail-password----client-id----refresh-token',
+                },
+                headers={"X-Auth-Code": "test-auth"},
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertIsNotNone(db.get_outlook_by_email("quoted@outlook.test"))
+            self.assertIsNone(db.get_outlook_by_email('\"quoted@outlook.test'))
+
     def test_webui_imports_password_recovery_outlook_and_keeps_oauth_mode(self):
         with tempfile.TemporaryDirectory() as td, patch.multiple(
             db, **self._storage_patches(Path(td))

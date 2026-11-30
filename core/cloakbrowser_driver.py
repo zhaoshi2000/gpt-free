@@ -93,16 +93,28 @@ class CloakElement:
             pass
         if "\ue03d" in text or "\ue009" in text or "command" in lower or "control" in lower:
             # Selenium Keys.CONTROL/COMMAND 编码可能传入私有区字符；这里按全选处理。
-            try:
-                self.page.keyboard.press("Meta+A")
-            except Exception:
-                self.page.keyboard.press("Control+A")
+            shortcut = "Meta+A" if ("\ue03d" in text or "command" in lower) else "Control+A"
+            self.page.keyboard.press(shortcut)
+            return
+        # Playwright ``fill`` replaces the entire value, while Selenium
+        # ``send_keys`` appends at the current caret.  The shared registration
+        # flow calls send_keys one character/chunk at a time, so using fill here
+        # left the email input containing only its final character (usually m).
+        special_keys = {
+            "\ue003": "Backspace",
+            "\ue004": "Tab",
+            "\ue006": "Enter",
+            "\ue007": "Enter",
+            "\ue00c": "Escape",
+            "\ue017": "Delete",
+        }
+        if text in special_keys:
+            self.page.keyboard.press(special_keys[text])
             return
         try:
-            if self.locator is not None:
-                self.locator.fill(text, timeout=10000)
-            else:
-                self.handle.fill(text, timeout=10000)
+            # insert_text preserves append semantics and is keyboard-layout
+            # independent. Human timing is handled by the caller.
+            self.page.keyboard.insert_text(text)
         except Exception:
             self.page.keyboard.type(text, delay=35)
 
@@ -136,7 +148,11 @@ class CloakSeleniumDriver:
 
     @property
     def current_url(self) -> str:
-        return str(getattr(self.page, "url", "") or "")
+        try:
+            page = self._ensure_live_page()
+        except Exception:
+            page = self.page
+        return str(getattr(page, "url", "") or "")
 
     @property
     def window_handles(self) -> list[str]:
@@ -144,19 +160,59 @@ class CloakSeleniumDriver:
         return [str(i) for i in range(len(pages))]
 
     def _pages(self) -> list[Any]:
+        pages: list[Any] = []
         try:
             if self.context is not None:
-                return list(self.context.pages)
+                pages = list(self.context.pages)
         except Exception:
             pass
+        if not pages:
+            try:
+                contexts = list(getattr(self.browser, "contexts", []) or [])
+                for ctx in contexts:
+                    pages.extend(list(getattr(ctx, "pages", []) or []))
+            except Exception:
+                pass
+        if not pages and self.page is not None:
+            pages = [self.page]
+        live = []
+        for page in pages:
+            try:
+                if page.is_closed():
+                    continue
+            except Exception:
+                pass
+            live.append(page)
+        return live
+
+    def _ensure_live_page(self):
+        """Adopt the surviving auth page when a SPA handoff closes the old page."""
+        current = self.page
         try:
-            contexts = list(getattr(self.browser, "contexts", []) or [])
-            pages = []
-            for ctx in contexts:
-                pages.extend(list(getattr(ctx, "pages", []) or []))
-            return pages or [self.page]
+            if current is not None and not current.is_closed():
+                return current
         except Exception:
-            return [self.page]
+            # Some Playwright wrappers do not expose is_closed reliably. Probe
+            # the current page against the context inventory below.
+            pass
+        pages = self._pages()
+        if not pages:
+            raise RuntimeError("浏览器页面和上下文均已关闭")
+        replacement = pages[-1]
+        if replacement is not current:
+            old_url = str(getattr(current, "url", "") or "")
+            self.page = replacement
+            try:
+                replacement.bring_to_front()
+                replacement.set_default_navigation_timeout(self._page_load_timeout_ms)
+                replacement.set_default_timeout(self._page_load_timeout_ms)
+            except Exception:
+                pass
+            logger.info(
+                "[Cloak] 原页面已关闭，已切换到存活页面：old=%s new=%s",
+                old_url[:160], str(getattr(replacement, "url", "") or "")[:160],
+            )
+        return self.page
 
     def _switch_window(self, handle: str) -> None:
         pages = self._pages()
@@ -176,13 +232,13 @@ class CloakSeleniumDriver:
             pass
 
     def get(self, url: str) -> None:
-        self.page.goto(url, wait_until="domcontentloaded", timeout=self._page_load_timeout_ms)
+        self._ensure_live_page().goto(url, wait_until="domcontentloaded", timeout=self._page_load_timeout_ms)
 
     def back(self) -> None:
-        self.page.go_back(wait_until="domcontentloaded", timeout=self._page_load_timeout_ms)
+        self._ensure_live_page().go_back(wait_until="domcontentloaded", timeout=self._page_load_timeout_ms)
 
     def refresh(self) -> None:
-        self.page.reload(wait_until="domcontentloaded", timeout=self._page_load_timeout_ms)
+        self._ensure_live_page().reload(wait_until="domcontentloaded", timeout=self._page_load_timeout_ms)
 
     def quit(self) -> None:
         try:
@@ -220,10 +276,11 @@ class CloakSeleniumDriver:
         return els[0]
 
     def _locator(self, by: Any, selector: str):
+        page = self._ensure_live_page()
         by_s = str(by or "").lower()
         if "xpath" in by_s or str(selector).startswith("//"):
-            return self.page.locator(f"xpath={selector}")
-        return self.page.locator(selector)
+            return page.locator(f"xpath={selector}")
+        return page.locator(selector)
 
     def execute_script(self, script: str, *args: Any) -> Any:
         return self._evaluate(script, args=args, async_mode=False)
@@ -283,6 +340,7 @@ class CloakSeleniumDriver:
                 pass
 
     def _evaluate(self, script: str, args: tuple[Any, ...], async_mode: bool) -> Any:
+        page = self._ensure_live_page()
         first_el, serial_args = self._serialize_args(args)
         if async_mode:
             wrapper = """async ({script, args}) => {
@@ -305,7 +363,7 @@ class CloakSeleniumDriver:
             if first_el is not None:
                 result = first_el._eval(element_wrapper, {"script": script, "args": serial_args})
             else:
-                result = self.page.evaluate(wrapper, {"script": script, "args": serial_args})
+                result = page.evaluate(wrapper, {"script": script, "args": serial_args})
             if isinstance(result, dict) and result.get("__cloak_timeout"):
                 raise TimeoutError("execute_async_script timeout")
             return result
@@ -323,8 +381,8 @@ class CloakSeleniumDriver:
         if first_el is not None:
             handle = first_el._eval_handle(element_wrapper, {"script": script, "args": serial_args})
         else:
-            handle = self.page.evaluate_handle(wrapper, {"script": script, "args": serial_args})
-        return self._unwrap_js_result(self.page, handle)
+            handle = page.evaluate_handle(wrapper, {"script": script, "args": serial_args})
+        return self._unwrap_js_result(page, handle)
 
 
 def _normalize_proxy(proxy: str | None) -> str | None:

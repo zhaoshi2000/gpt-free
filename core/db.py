@@ -2568,6 +2568,10 @@ def delete_accounts(account_ids: list[int] | None = None, emails: list[str] | No
 # outlook_pool
 # ============================================================
 
+def _normalize_import_email(value: Any) -> str:
+    """去掉剪贴板/CSV 常见的首尾引号，不改动邮箱地址主体。"""
+    return str(value or "").strip().strip('"\'').strip()
+
 def import_outlook_accounts(records: list[dict]) -> tuple[int, int]:
     """
     批量导入 Outlook 账号。
@@ -2578,7 +2582,7 @@ def import_outlook_accounts(records: list[dict]) -> tuple[int, int]:
         rows = _load_outlook()
         inserted = skipped = 0
         for raw in records:
-            email = (raw.get("email") or "").strip()
+            email = _normalize_import_email(raw.get("email"))
             if not email:
                 skipped += 1
                 continue
@@ -2632,7 +2636,7 @@ def import_registered_email_accounts(records: list[dict], source: str | None) ->
         inserted = skipped = 0
 
         for raw in records:
-            email = (raw.get("email") or "").strip()
+            email = _normalize_import_email(raw.get("email"))
             if not email:
                 skipped += 1
                 continue
@@ -2914,7 +2918,7 @@ def import_generic_api_emails(records: list[dict]) -> tuple[int, int]:
         rows = _load_generic_api_emails()
         inserted = skipped = 0
         for raw in records:
-            email = (raw.get("email") or "").strip()
+            email = _normalize_import_email(raw.get("email"))
             code_url = _normalize_generic_api_code_url(raw.get("code_url") or raw.get("url"))
             if not email or not code_url:
                 skipped += 1
@@ -3018,7 +3022,7 @@ def import_imap_emails(records: list[dict]) -> tuple[int, int]:
         rows = _load_imap_emails()
         inserted = skipped = 0
         for raw in records:
-            email = str(raw.get("email") or "").strip()
+            email = _normalize_import_email(raw.get("email"))
             password = str(raw.get("imap_password") or raw.get("password") or "").strip()
             server = str(raw.get("imap_server") or raw.get("server") or "").strip()
             try:

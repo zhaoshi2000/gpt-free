@@ -279,6 +279,18 @@ def build_camoufox_driver(proxy: str | None = None) -> tuple[CamoufoxSeleniumDri
             context = browser.new_context(**context_kwargs)
         pages = list(getattr(context, "pages", []) or [])
         page = pages[0] if pages else context.new_page()
+        # Camoufox/Firefox may disappear without a Python exception until the
+        # next DOM probe. Record the exact lifecycle edge so task logs explain
+        # whether only a handoff tab closed or the whole browser disconnected.
+        try:
+            page.on("close", lambda *args: logger.warning(
+                "[Camoufox] 当前页面已关闭：url=%s", str(getattr(page, "url", "") or "")[:180]
+            ))
+            context.on("close", lambda *args: logger.warning("[Camoufox] 浏览器上下文已关闭"))
+            if hasattr(browser, "on"):
+                browser.on("disconnected", lambda *args: logger.warning("[Camoufox] 浏览器进程已断开"))
+        except Exception:
+            pass
         driver = CamoufoxSeleniumDriver(
             browser=browser,
             context=context,
