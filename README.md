@@ -571,7 +571,7 @@ CODEX_OAUTH_DRIVER = "same_as_registration"
 Camoufox 专用配置在 `config/camoufox.py`，也可在 WebUI「配置 → Camoufox」修改：
 
 ```python
-CAMOUFOX_HEADLESS = True
+CAMOUFOX_HEADLESS = False       # 默认显示浏览器窗口；True 为无头模式
 CAMOUFOX_HUMANIZE = True
 CAMOUFOX_GEOIP = True
 CAMOUFOX_OS_CHOICES = "windows,macos"

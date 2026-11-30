@@ -2,8 +2,8 @@
 """Camoufox + Playwright 自动化注册配置。"""
 from config.env_loader import apply_env_overrides
 
-# True=无头运行；False=显示浏览器窗口。
-CAMOUFOX_HEADLESS: bool = True
+# True=无头运行；False=显示浏览器窗口。默认显示窗口，便于观察注册流程。
+CAMOUFOX_HEADLESS: bool = False
 
 # Camoufox 内置的鼠标轨迹人类化。
 CAMOUFOX_HUMANIZE: bool = True
