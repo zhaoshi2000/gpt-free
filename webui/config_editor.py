@@ -72,7 +72,15 @@ EDITABLE_FIELDS = [
     },
     {
         "key": "REGISTRATION_DRIVER", "file": "roxybrowser.py", "type": "str", "group": "注册方式",
-        "label": "注册驱动", "help": "默认推荐 roxy；protocol=纯协议，容易封号不建议；roxy=RoxyBrowser；cloak=CloakBrowser；browser_use=Browser Use Cloud+Playwright；skyvern=Skyvern Browser Sessions+Playwright",
+        "label": "注册驱动", "help": "camoufox=本地 Camoufox+Playwright；protocol=纯协议；roxy=RoxyBrowser；cloak=CloakBrowser；browser_use=Browser Use Cloud+Playwright；skyvern=Skyvern Browser Sessions+Playwright",
+        "choices": [
+            {"value": "camoufox", "label": "Camoufox + Playwright（本地开源）"},
+            {"value": "roxy", "label": "RoxyBrowser"},
+            {"value": "cloak", "label": "CloakBrowser"},
+            {"value": "protocol", "label": "纯协议"},
+            {"value": "browser_use", "label": "Browser Use Cloud"},
+            {"value": "skyvern", "label": "Skyvern"},
+        ],
     },
     {
         "key": "PROTOCOL_HTTP_CLIENT", "file": "browser.py", "type": "str", "group": "协议配置",
@@ -143,6 +151,56 @@ EDITABLE_FIELDS = [
     {
         "key": "CLOAK_KEEP_BROWSER_OPEN", "file": "cloakbrowser.py", "type": "bool", "group": "CloakBrowser",
         "label": "保留Cloak浏览器", "help": "调试时开启，任务结束后不自动关闭",
+    },
+
+    # ---- Camoufox + Playwright ----
+    {
+        "key": "CAMOUFOX_HEADLESS", "file": "camoufox.py", "type": "bool", "group": "Camoufox",
+        "label": "Camoufox无头", "help": "True=无头运行；False=显示浏览器窗口",
+    },
+    {
+        "key": "CAMOUFOX_HUMANIZE", "file": "camoufox.py", "type": "bool", "group": "Camoufox",
+        "label": "Camoufox人工行为", "help": "启用 Camoufox 内置鼠标轨迹人类化",
+    },
+    {
+        "key": "CAMOUFOX_GEOIP", "file": "camoufox.py", "type": "bool", "group": "Camoufox",
+        "label": "Camoufox按出口定位", "help": "按出口 IP 自动匹配语言、时区、经纬度和 WebRTC IP",
+    },
+    {
+        "key": "CAMOUFOX_LOCALE", "file": "camoufox.py", "type": "str", "group": "Camoufox",
+        "label": "Camoufox语言", "help": "留空自动；也可显式填 ja-JP 或 en-US",
+    },
+    {
+        "key": "CAMOUFOX_OS_CHOICES", "file": "camoufox.py", "type": "str", "group": "Camoufox",
+        "label": "指纹系统范围", "help": "逗号分隔：windows,macos,linux；默认 windows,macos",
+    },
+    {
+        "key": "CAMOUFOX_USE_PROXY", "file": "camoufox.py", "type": "bool", "group": "Camoufox",
+        "label": "Camoufox使用代理", "help": "把本项目传入或代理池抽取的代理传给 Camoufox",
+    },
+    {
+        "key": "CAMOUFOX_USER_DATA_DIR", "file": "camoufox.py", "type": "str", "group": "Camoufox",
+        "label": "Camoufox用户目录", "help": "留空使用临时上下文；填写路径则持久化 cookies/cache",
+    },
+    {
+        "key": "CAMOUFOX_CACHE_DIR", "file": "camoufox.py", "type": "str", "group": "Camoufox",
+        "label": "Camoufox内核目录", "help": "包含 camoufox.exe 的目录；C盘空间不足可把官方发布包解压到 D:/CamoufoxRuntime/camoufox",
+    },
+    {
+        "key": "CAMOUFOX_TIMEOUT", "file": "camoufox.py", "type": "int", "group": "Camoufox",
+        "label": "Camoufox超时", "help": "页面和元素等待超时时间，秒",
+    },
+    {
+        "key": "CAMOUFOX_KEEP_BROWSER_OPEN", "file": "camoufox.py", "type": "bool", "group": "Camoufox",
+        "label": "保留Camoufox浏览器", "help": "调试时开启，任务结束后不自动关闭",
+    },
+    {
+        "key": "CAMOUFOX_BLOCK_IMAGES", "file": "camoufox.py", "type": "bool", "group": "Camoufox",
+        "label": "阻止图片", "help": "开启可减少流量；默认关闭以保持完整页面行为",
+    },
+    {
+        "key": "CAMOUFOX_ENABLE_CACHE", "file": "camoufox.py", "type": "bool", "group": "Camoufox",
+        "label": "启用页面缓存", "help": "启用 Firefox 页面和请求缓存",
     },
 
     # ---- Browser Use Cloud ----
@@ -268,6 +326,14 @@ EDITABLE_FIELDS = [
         "label": "创建环境间隔", "help": "多线程时相邻 /browser/create 请求的最小间隔，默认 1.5 秒；设为 0 可关闭",
     },
     {
+        "key": "ROXY_MAX_CONCURRENT_WINDOWS", "file": "roxybrowser.py", "type": "int", "group": "RoxyBrowser",
+        "label": "最大并发窗口数", "help": "应与 Roxy 套餐窗口额度一致；超出的任务排队等待，设为 0 可关闭限流",
+    },
+    {
+        "key": "ROXY_WINDOW_SLOT_WAIT_TIMEOUT", "file": "roxybrowser.py", "type": "int", "group": "RoxyBrowser",
+        "label": "窗口槽位等待超时", "help": "窗口额度占满时最长等待秒数，默认 900 秒",
+    },
+    {
         "key": "ROXY_OPEN_HEADLESS", "file": "roxybrowser.py", "type": "bool", "group": "RoxyBrowser",
         "label": "无头启动窗口", "help": "打开 Roxy 环境时向 /browser/open 传 headless；False=显示窗口，True=无头启动",
     },
@@ -317,7 +383,16 @@ EDITABLE_FIELDS = [
     },
     {
         "key": "CODEX_OAUTH_DRIVER", "file": "codex.py", "type": "str", "group": "Codex",
-        "label": "Codex授权驱动", "help": "默认推荐 roxy；protocol=原协议授权；roxy=用 RoxyBrowser；cloak=用 CloakBrowser；browser_use=用 Browser Use Cloud；skyvern=用 Skyvern；same_as_registration=跟随注册驱动",
+        "label": "Codex授权驱动", "help": "protocol=原协议；roxy=RoxyBrowser；cloak=CloakBrowser；camoufox=Camoufox+Playwright；browser_use=Browser Use Cloud；skyvern=Skyvern；same_as_registration=跟随注册驱动",
+        "choices": [
+            {"value": "same_as_registration", "label": "跟随注册驱动"},
+            {"value": "camoufox", "label": "Camoufox + Playwright"},
+            {"value": "roxy", "label": "RoxyBrowser"},
+            {"value": "cloak", "label": "CloakBrowser"},
+            {"value": "protocol", "label": "纯协议"},
+            {"value": "browser_use", "label": "Browser Use Cloud"},
+            {"value": "skyvern", "label": "Skyvern"},
+        ],
     },
     {
         "key": "ROXY_CODEX_CALLBACK_TIMEOUT", "file": "roxybrowser.py", "type": "int", "group": "RoxyBrowser",
@@ -357,7 +432,7 @@ EDITABLE_FIELDS = [
     },
     {
         "key": "ENABLE_HUMANIZE_BROWSER_ACTIONS", "file": "humanize.py", "type": "bool", "group": "人工节奏",
-        "label": "浏览器动作随机化", "help": "Roxy/Cloak 点击、输入、页面观察使用随机鼠标落点和逐字输入，降低机械操作痕迹",
+        "label": "浏览器动作随机化", "help": "Roxy/Cloak/Camoufox 点击、输入、页面观察使用随机鼠标落点和逐字输入",
     },
     # ---- 邮箱 / OTP ----
     {

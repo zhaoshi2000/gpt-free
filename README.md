@@ -5,6 +5,7 @@ ChatGPT / OpenAI 账号自动注册与 Codex OAuth 授权工具。当前项目�
 - **protocol**：原纯协议注册，可选 `curl_cffi` / `wreq` + Sentinel/PoW。
 - **roxy**：RoxyBrowser 指纹浏览器 + Selenium 自动化注册，兼容新版页面流，例如 `create-account/password`、`about-you` 年龄/生日表单、地区本地化页面等。
 - **cloak**：CloakBrowser + Playwright 适配层自动化注册，支持免费 binary、无头模式、humanize、固定 fingerprint seed、代理 geoip。
+- **camoufox**：Camoufox + Playwright 本地指纹浏览器，支持 humanize、出口 GeoIP、代理和持久化 Profile，不依赖 Roxy 额度。
 - **browser_use**：Browser Use Cloud stealth Chromium + Playwright（可选住宅代理，无需本机安装 Roxy）。
 - **skyvern**：Skyvern Browser Sessions 云端浏览器 + Playwright CDP。
 
@@ -49,7 +50,7 @@ IPWO 住宅代理提供覆盖195+国家和地区的住宅 IP 资源，支持多�
 - 批量注册 ChatGPT 账号。
 - 支持注册驱动切换：
   - `REGISTRATION_DRIVER = "protocol"`
-  - `REGISTRATION_DRIVER = "roxy"`
+  - `REGISTRATION_DRIVER = "camoufox"`
   - `REGISTRATION_DRIVER = "cloak"`
   - `REGISTRATION_DRIVER = "browser_use"`
   - `REGISTRATION_DRIVER = "skyvern"`
@@ -91,7 +92,9 @@ EMAIL_SOURCE = "outlook,generic_api,imap"
   - `CODEX_OAUTH_DRIVER = "protocol"`
   - `CODEX_OAUTH_DRIVER = "roxy"`
   - `CODEX_OAUTH_DRIVER = "cloak"`
+  - `CODEX_OAUTH_DRIVER = "camoufox"`
   - `CODEX_OAUTH_DRIVER = "browser_use"`
+  - `CODEX_OAUTH_DRIVER = "skyvern"`
   - `CODEX_OAUTH_DRIVER = "same_as_registration"`
 - 支持 CPA 管理接口生成授权 URL，并提交 OAuth callback。
 - 支持接码平台：
@@ -488,10 +491,12 @@ REMAIL_SUPPLY_POLICY=public_only
 #### 使用 RoxyBrowser 注册
 
 ```python
-REGISTRATION_DRIVER = "roxy"  # 可选 protocol / roxy / cloak
+REGISTRATION_DRIVER = "roxy"  # 可选 protocol / roxy / cloak / camoufox / browser_use / skyvern
 ROXY_API_BASE = "http://127.0.0.1:50100"
 ROXY_API_TOKEN = "你的Roxy API Key"
 ROXY_WORKSPACE_ID = "你的workspaceId"
+ROXY_MAX_CONCURRENT_WINDOWS = 2  # 超出的任务在本地排队，不再直接撞窗口额度
+ROXY_WINDOW_SLOT_WAIT_TIMEOUT = 900
 ROXY_PROJECT_ID = "你的projectId"
 ROXY_ONE_PROFILE_PER_ACCOUNT = True
 ROXY_DELETE_PROFILE_AFTER_RUN = True
@@ -523,7 +528,7 @@ REGISTRATION_DRIVER = "cloak"
 
 ```python
 CODEX_OAUTH_DRIVER = "same_as_registration"  # 跟随注册驱动
-# 或单独指定："protocol" / "roxy" / "cloak" / "browser_use"
+# 或单独指定："protocol" / "roxy" / "cloak" / "camoufox" / "browser_use" / "skyvern"
 ```
 
 CloakBrowser 专用配置在 `config/cloakbrowser.py`：
@@ -545,6 +550,33 @@ CLOAK_USER_DATA_DIR = ""        # 留空临时环境；填路径可持久化 pro
 - 如果你通过项目代理池使用代理，请在 `config/proxy.py` 的 `PROXY_POOL` 填写代理；如果你使用系统代理/VPN，也会按当前实际出口 IP 自动定位。
 - 免费版没有在项目侧限制窗口数；本项目每个注册任务会启动一个 CloakBrowser 实例，即一个实例一套指纹。
 - WebUI 中，`Codex授权驱动` 位于「CPA / Codex」分组，对应 `config/codex.py` 的 `CODEX_OAUTH_DRIVER`。
+
+#### 使用 Camoufox + Playwright 注册
+
+```bash
+pip install -r requirements.txt
+python -m camoufox fetch
+```
+
+上面的命令使用 Camoufox 默认缓存目录。若 C 盘空间不足，可直接下载官方 Windows
+发布包并解压到 D 盘，然后把 `CAMOUFOX_CACHE_DIR` 指向包含 `camoufox.exe` 的目录；
+此时项目通过 Camoufox 官方 `executable_path` 入口启动，不再读取 C 盘内核。
+
+```python
+REGISTRATION_DRIVER = "camoufox"
+CODEX_OAUTH_DRIVER = "same_as_registration"
+```
+
+Camoufox 专用配置在 `config/camoufox.py`，也可在 WebUI「配置 → Camoufox」修改：
+
+```python
+CAMOUFOX_HEADLESS = True
+CAMOUFOX_HUMANIZE = True
+CAMOUFOX_GEOIP = True
+CAMOUFOX_OS_CHOICES = "windows,macos"
+CAMOUFOX_USE_PROXY = True
+CAMOUFOX_CACHE_DIR = ""  # 自定义内核目录，例如 D:/CamoufoxRuntime/camoufox
+```
 
 #### 使用协议注册
 
@@ -643,7 +675,7 @@ ENABLE_CODEX_AUTO = False
 ```python
 ENABLE_CODEX_AUTO = True
 # config/codex.py
-CODEX_OAUTH_DRIVER = "browser_use"  # 可选 protocol / roxy / cloak / browser_use / skyvern / same_as_registration
+CODEX_OAUTH_DRIVER = "same_as_registration"  # 可选 protocol / roxy / cloak / camoufox / browser_use / skyvern / same_as_registration
 ```
 
 接码配置在 `config/codex.py`：

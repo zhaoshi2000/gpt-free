@@ -3,6 +3,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from core.roxybrowser_client import RoxyBrowserClient, RoxyOpenResult
 
@@ -14,6 +15,12 @@ class _ConcurrentFakeClient(RoxyBrowserClient):
 
     def __init__(self):
         # 测试不需要建立 requests.Session。
+        pass
+
+    def close_profile(self, profile_id):
+        pass
+
+    def close_proxy_pool_relay(self):
         pass
 
     def _open_profile_locked(self, profile_id=None):
@@ -30,6 +37,7 @@ class _ConcurrentFakeClient(RoxyBrowserClient):
 
 
 class RoxyWindowCreateLockTests(unittest.TestCase):
+    @patch("core.roxybrowser_client._cfg.ROXY_MAX_CONCURRENT_WINDOWS", 0)
     def test_concurrent_open_profile_calls_are_serialized(self):
         _ConcurrentFakeClient.active = 0
         _ConcurrentFakeClient.max_active = 0
@@ -38,6 +46,35 @@ class RoxyWindowCreateLockTests(unittest.TestCase):
 
         self.assertEqual([item.profile_id for item in results], ["0", "1", "2", "3"])
         self.assertEqual(_ConcurrentFakeClient.max_active, 1)
+
+    @patch("core.roxybrowser_client._cfg.ROXY_KEEP_BROWSER_OPEN", False)
+    @patch("core.roxybrowser_client._cfg.ROXY_MAX_CONCURRENT_WINDOWS", 2)
+    @patch("core.roxybrowser_client._cfg.ROXY_WINDOW_SLOT_WAIT_TIMEOUT", 5)
+    def test_opened_windows_respect_configured_quota(self):
+        active = 0
+        max_active = 0
+        state_lock = threading.Lock()
+
+        def worker(index):
+            nonlocal active, max_active
+            client = _ConcurrentFakeClient()
+            opened = client.open_profile(str(index))
+            with state_lock:
+                active += 1
+                max_active = max(max_active, active)
+            try:
+                time.sleep(0.05)
+            finally:
+                with state_lock:
+                    active -= 1
+                client.cleanup_profile(opened)
+            return opened.profile_id
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            results = list(pool.map(worker, range(5)))
+
+        self.assertEqual(results, ["0", "1", "2", "3", "4"])
+        self.assertLessEqual(max_active, 2)
 
 
 if __name__ == "__main__":

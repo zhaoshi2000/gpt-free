@@ -90,6 +90,21 @@ class RoxyBrowserClientRetryTests(unittest.TestCase):
         sleep_mock.assert_not_called()
 
     @patch("core.roxybrowser_client.time.sleep")
+    @patch("core.roxybrowser_client._cfg.ROXY_WINDOW_SLOT_WAIT_TIMEOUT", 60)
+    @patch("core.roxybrowser_client._cfg.ROXY_CREATE_RETRY_DELAY", 3)
+    def test_create_window_quota_waits_and_retries(self, sleep_mock):
+        client = self._client([
+            _FakeResponse({"code": 1, "msg": "窗口额度不足"}),
+            _FakeResponse({"code": 0, "data": {"dirId": "profile-2"}}),
+        ])
+
+        result = client.request("POST", "/browser/create", json_body={"name": "rb-fixed-name"})
+
+        self.assertEqual(result["data"]["dirId"], "profile-2")
+        self.assertEqual(len(client.http.calls), 2)
+        sleep_mock.assert_called_once_with(3.0)
+
+    @patch("core.roxybrowser_client.time.sleep")
     @patch("core.roxybrowser_client._cfg.ROXY_API_RETRY_DELAY", 2)
     @patch("core.roxybrowser_client._cfg.ROXY_API_RETRIES", 2)
     @patch("core.roxybrowser_client._cfg.ROXY_CREATE_RETRIES", 5)

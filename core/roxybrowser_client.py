@@ -22,6 +22,10 @@ _CREATE_SLOT_LOCK = threading.Lock()
 _NEXT_CREATE_SLOT = 0.0
 # 创建 Profile 到拿到调试地址期间串行化，避免 Roxy 内核/端口竞争。
 _ROXY_WINDOW_CREATE_LOCK = threading.Lock()
+# 限制同一 WebUI 进程实际占用的 Roxy 窗口数量。任务线程可以多于窗口额度，
+# 超出的任务在这里排队，避免 /browser/create 直接返回“窗口额度不足”。
+_ROXY_WINDOW_SLOT_CONDITION = threading.Condition()
+_ROXY_ACTIVE_WINDOW_SLOTS = 0
 
 
 def _wait_for_create_slot() -> None:
@@ -39,6 +43,57 @@ def _wait_for_create_slot() -> None:
     if wait_for > 0:
         logger.info("[Roxy] /browser/create 请求错峰，等待 %.2fs", wait_for)
         time.sleep(wait_for)
+
+
+def _acquire_window_slot() -> bool:
+    """等待并占用一个进程内 Roxy 窗口槽位；返回 False 表示限流已关闭。"""
+    global _ROXY_ACTIVE_WINDOW_SLOTS
+
+    limit = max(0, int(getattr(_cfg, "ROXY_MAX_CONCURRENT_WINDOWS", 2) or 0))
+    if limit <= 0:
+        return False
+    timeout = max(1.0, float(getattr(_cfg, "ROXY_WINDOW_SLOT_WAIT_TIMEOUT", 900) or 900))
+    deadline = time.monotonic() + timeout
+    logged_wait = False
+    with _ROXY_WINDOW_SLOT_CONDITION:
+        while True:
+            # 配置页支持热加载；等待期间重新读取额度。
+            limit = max(0, int(getattr(_cfg, "ROXY_MAX_CONCURRENT_WINDOWS", 2) or 0))
+            if limit <= 0:
+                return False
+            if _ROXY_ACTIVE_WINDOW_SLOTS < limit:
+                _ROXY_ACTIVE_WINDOW_SLOTS += 1
+                logger.info(
+                    "[Roxy] 已取得窗口槽位：active=%s limit=%s",
+                    _ROXY_ACTIVE_WINDOW_SLOTS,
+                    limit,
+                )
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(
+                    f"等待 Roxy 空闲窗口超时（{timeout:.0f}s，当前额度 {limit}）；"
+                    "请关闭 Roxy 中遗留的窗口，或在配置页调整最大并发窗口数"
+                )
+            if not logged_wait:
+                logger.info(
+                    "[Roxy] 窗口额度已占满，任务进入等待队列：active=%s limit=%s timeout=%.0fs",
+                    _ROXY_ACTIVE_WINDOW_SLOTS,
+                    limit,
+                    timeout,
+                )
+                logged_wait = True
+            _ROXY_WINDOW_SLOT_CONDITION.wait(timeout=min(5.0, remaining))
+
+
+def _release_window_slot() -> None:
+    global _ROXY_ACTIVE_WINDOW_SLOTS
+
+    with _ROXY_WINDOW_SLOT_CONDITION:
+        if _ROXY_ACTIVE_WINDOW_SLOTS > 0:
+            _ROXY_ACTIVE_WINDOW_SLOTS -= 1
+        logger.info("[Roxy] 已释放窗口槽位：active=%s", _ROXY_ACTIVE_WINDOW_SLOTS)
+        _ROXY_WINDOW_SLOT_CONDITION.notify_all()
 
 
 @dataclass
@@ -210,6 +265,7 @@ class RoxyBrowserClient:
         self.token = (token if token is not None else _cfg.ROXY_API_TOKEN).strip()
         self._proxy_pool_relay = None
         self._proxy_pool_target = ""
+        self._window_slot_acquired = False
         self.http = requests.Session()
         if self.token:
             # 官方文档要求所有接口请求头必须加 token。这里同时兼容 token / Authorization。
@@ -235,6 +291,16 @@ class RoxyBrowserClient:
             or "http 429" in text
         )
 
+    @staticmethod
+    def _is_window_quota_error(exc: Exception) -> bool:
+        text = str(exc or "").lower()
+        return (
+            "窗口额度不足" in text
+            or "窗口配额不足" in text
+            or "window quota" in text
+            or "browser quota" in text
+        )
+
     def request(self, method: str, path: str, *, params: dict | None = None, json_body: dict | None = None) -> dict:
         url = _join_url(self.api_base, path)
         method_u = method.upper()
@@ -246,11 +312,15 @@ class RoxyBrowserClient:
             max_attempts = max(1, int(getattr(_cfg, "ROXY_API_RETRIES", 3) or 3))
             base_delay = max(0.5, float(getattr(_cfg, "ROXY_API_RETRY_DELAY", 2) or 2))
         last_exc: Exception | None = None
-        for attempt in range(1, max_attempts + 1):
+        normal_attempt = 0
+        request_count = 0
+        quota_wait_started: float | None = None
+        while True:
+            request_count += 1
             try:
                 logger.debug(
                     "[Roxy] %s %s params=%s body=%s attempt=%s/%s",
-                    method, url, params, json_body, attempt, max_attempts,
+                    method, url, params, json_body, request_count, max_attempts,
                 )
                 resp = self.http.request(
                     method_u,
@@ -273,23 +343,48 @@ class RoxyBrowserClient:
                     if code not in (None, 0, 200, "0", "200") and ok is not True and success is not True:
                         msg = payload.get("msg") or payload.get("message") or payload.get("error") or json.dumps(payload, ensure_ascii=False)[:500]
                         raise RuntimeError(f"Roxy API 返回失败 {method_u} {path}: {msg}")
-                if attempt > 1:
-                    logger.info("[Roxy] API 重试成功：%s %s attempt=%s/%s", method_u, path, attempt, max_attempts)
+                if request_count > 1:
+                    logger.info("[Roxy] API 重试成功：%s %s request=%s", method_u, path, request_count)
                 return payload if isinstance(payload, dict) else {"data": payload}
             except Exception as exc:
                 last_exc = exc
+                if is_create and self._is_window_quota_error(exc):
+                    wait_timeout = max(
+                        1.0,
+                        float(getattr(_cfg, "ROXY_WINDOW_SLOT_WAIT_TIMEOUT", 900) or 900),
+                    )
+                    now = time.monotonic()
+                    if quota_wait_started is None:
+                        quota_wait_started = now
+                    remaining = wait_timeout - (now - quota_wait_started)
+                    if remaining <= 0:
+                        raise RuntimeError(
+                            f"等待 Roxy 窗口额度释放超时（{wait_timeout:.0f}s）：{exc}"
+                        ) from exc
+                    delay = min(
+                        max(1.0, float(getattr(_cfg, "ROXY_CREATE_RETRY_DELAY", 3) or 3)),
+                        remaining,
+                    )
+                    logger.warning(
+                        "[Roxy] 窗口额度不足，任务保持排队并在 %.1fs 后重试：%s",
+                        delay,
+                        exc,
+                    )
+                    time.sleep(delay)
+                    continue
+
+                normal_attempt += 1
                 retryable = self._is_retryable_error(exc)
-                if attempt >= max_attempts or not retryable:
+                if normal_attempt >= max_attempts or not retryable:
                     raise
-                delay = base_delay * attempt
+                delay = base_delay * normal_attempt
                 logger.warning(
                     "[Roxy] API 请求失败，将在 %.1fs 后使用相同%s重试：%s %s attempt=%s/%s error=%s",
                     delay,
                     " create payload/name " if is_create else "请求参数",
-                    method_u, path, attempt, max_attempts, exc,
+                    method_u, path, normal_attempt, max_attempts, exc,
                 )
                 time.sleep(delay)
-        raise last_exc or RuntimeError(f"Roxy API 请求失败 {method_u} {path}")
 
     def try_request(self, method: str, path: str, *, params: dict | None = None, json_body: dict | None = None) -> tuple[bool, dict | str]:
         """宽松请求：用于探测不同 Roxy 版本接口，失败不抛出。"""
@@ -526,8 +621,17 @@ class RoxyBrowserClient:
         return text
 
     def open_profile(self, profile_id: str | None = None) -> RoxyOpenResult:
-        with _ROXY_WINDOW_CREATE_LOCK:
-            return self._open_profile_locked(profile_id)
+        if getattr(self, "_window_slot_acquired", False):
+            raise RuntimeError("当前 RoxyBrowserClient 已占用一个窗口槽位，不能重复打开")
+        self._window_slot_acquired = _acquire_window_slot()
+        try:
+            with _ROXY_WINDOW_CREATE_LOCK:
+                return self._open_profile_locked(profile_id)
+        except Exception:
+            if self._window_slot_acquired:
+                self._window_slot_acquired = False
+                _release_window_slot()
+            raise
 
     def _open_profile_locked(self, profile_id: str | None = None) -> RoxyOpenResult:
         one_profile = bool(getattr(_cfg, "ROXY_ONE_PROFILE_PER_ACCOUNT", True))
@@ -651,6 +755,9 @@ class RoxyBrowserClient:
         finally:
             if not keep_open:
                 self.close_proxy_pool_relay()
+                if getattr(self, "_window_slot_acquired", False):
+                    self._window_slot_acquired = False
+                    _release_window_slot()
 
     def close_proxy_pool_relay(self) -> None:
         relay, self._proxy_pool_relay = self._proxy_pool_relay, None
