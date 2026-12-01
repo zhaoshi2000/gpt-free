@@ -47,6 +47,7 @@ SECRET_ENV_KEYS: dict[str, str] = {
     "SMS_API_KEY": "接码平台 API Key（如 GrizzlySMS）",
     "TIGER_SMS_API_KEY": "Tiger SMS API Key",
     "SMSBOWER_API_KEY": "SMSBower API Key",
+    "MANUAL_SMS_API_KEY": "Manual SMS API Key",
     "L_ADMIN_AUTH_CODE": "本地 L 接码服务 ADMIN_AUTH_CODE",
     "H_ADMIN_AUTH_CODE": "本地 H 接码服务 ADMIN_AUTH_CODE",
 }

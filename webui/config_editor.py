@@ -871,7 +871,15 @@ EDITABLE_FIELDS = [
 
     {
         "key": "SMS_PROVIDER", "file": "codex.py", "type": "str", "group": "接码平台",
-        "label": "接码通道", "help": "grizzly / smsbower / tiger / l / h；tiger 使用 Tiger SMS API；smsbower 使用 SMSBower handler_api，l/h 使用本地取号服务",
+        "label": "接码通道", "help": "选择当前使用的接码平台；Manual SMS API 只需填写账户专属 API Key",
+        "choices": [
+            {"value": "manual", "label": "Manual SMS API"},
+            {"value": "grizzly", "label": "GrizzlySMS"},
+            {"value": "smsbower", "label": "SMSBower"},
+            {"value": "tiger", "label": "Tiger SMS"},
+            {"value": "l", "label": "L 接码"},
+            {"value": "h", "label": "H 接码"},
+        ],
     },
     {
         "key": "SMS_COUNTRY", "file": "codex.py", "type": "str", "group": "接码平台",
@@ -919,6 +927,12 @@ EDITABLE_FIELDS = [
         "label": "Tiger SMS API密钥", "help": "Tiger SMS 控制台 API Key，保存在 .env；国家代码按 Tiger SMS 国家表填写，OpenAI/ChatGPT 服务代码为 dr",
         "external_url": "https://tiger-sms.com/r/7v3xsfzh",
         "external_label": "打开官网",
+        "storage": "env", "secret": True,
+    },
+    {
+        "key": "MANUAL_SMS_API_KEY", "file": "codex.py", "type": "str", "group": "接码平台",
+        "label": "Manual SMS API 密钥",
+        "help": "账户中心生成的专属 API Key；服务地址固定，保存后可直接取号并查询余额",
         "storage": "env", "secret": True,
     },
     {

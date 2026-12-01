@@ -154,7 +154,10 @@ def verify_registration_phone(session) -> dict:
                     raise
             finally:
                 if activation_id and not verified:
-                    _cancel(activation_id, http)
+                    if retry and attempt < attempts:
+                        sms_provider.rotate(activation_id, http)
+                    else:
+                        _cancel(activation_id, http)
             if retry:
                 auth._interruptible_sleep(3.0)
         raise RuntimeError('注册手机验证重试次数耗尽')

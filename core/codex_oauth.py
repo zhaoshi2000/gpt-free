@@ -1316,7 +1316,10 @@ def _do_phone_verification(session: BrowserSession) -> dict:
                         f"[Codex] add-phone/send 未成功 reason={send_reason or 'unknown'}, "
                         f"status={send_resp.status_code}: {send_text[:240]}，换号重试"
                     )
-                    sms_provider.cancel(activation_id, http)
+                    if attempt < max_retries:
+                        sms_provider.rotate(activation_id, http)
+                    else:
+                        sms_provider.cancel(activation_id, http)
                     _sleep_before_phone_retry(attempt, max_retries)
                     continue
 
@@ -1333,7 +1336,10 @@ def _do_phone_verification(session: BrowserSession) -> dict:
                     sms_code = sms_provider.wait_for_sms_code(activation_id, http)
                 except sms_provider.SmsCodeTimeout:
                     logger.warning(f"[Codex] 号码 +{phone} 在 {_cfg.SMS_CODE_WAIT}s 内未收到短信，取消换号")
-                    sms_provider.cancel(activation_id, http)
+                    if attempt < max_retries:
+                        sms_provider.rotate(activation_id, http)
+                    else:
+                        sms_provider.cancel(activation_id, http)
                     _sleep_before_phone_retry(attempt, max_retries)
                     continue
 
@@ -1351,7 +1357,10 @@ def _do_phone_verification(session: BrowserSession) -> dict:
                         f"[Codex] phone-otp/validate 失败 reason={val_reason}, status={val_resp.status_code}: "
                         f"{val_text[:240]}，换号重试"
                     )
-                    sms_provider.cancel(activation_id, http)
+                    if attempt < max_retries:
+                        sms_provider.rotate(activation_id, http)
+                    else:
+                        sms_provider.cancel(activation_id, http)
                     _sleep_before_phone_retry(attempt, max_retries)
                     continue
 
@@ -1367,7 +1376,10 @@ def _do_phone_verification(session: BrowserSession) -> dict:
                 last_err = exc
                 logger.warning(f"[Codex] 接码尝试 {attempt} 失败：{exc}")
                 if activation_id:
-                    sms_provider.cancel(activation_id, http)
+                    if attempt < max_retries:
+                        sms_provider.rotate(activation_id, http)
+                    else:
+                        sms_provider.cancel(activation_id, http)
                 _sleep_before_phone_retry(attempt, max_retries)
                 continue
             except Exception:

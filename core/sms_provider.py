@@ -23,9 +23,10 @@ import logging
 import math
 import threading
 import time
+import uuid
 from decimal import Decimal, InvalidOperation
 from typing import Callable
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 from curl_cffi.requests import Session as CurlSession
 
@@ -43,6 +44,8 @@ _MIN_CANCEL_DELAY = 125
 # 记录每个 activation_id 的取号时间，供 cancel() 判断是否要等。
 # 用模块级 dict 而不是改 acquire_number 返回值，保持向后兼容。
 _ACQUIRED_AT: dict[str, float] = {}
+_MANUAL_LAST_PHONE: dict[str, str] = {}
+_MANUAL_NEXT = threading.local()
 
 
 class SmsProviderError(RuntimeError):
@@ -131,6 +134,140 @@ def _request_smsbower(http: CurlSession, params: dict) -> str:
     if text.startswith("The service is prohibited"):
         raise SmsProviderError(f"SMSBower 该服务被禁售：{text}")
     return text
+
+
+def _manual_url(path: str) -> str:
+    base = str(getattr(_cfg, "MANUAL_SMS_API_BASE", "") or "").strip()
+    if not base:
+        raise SmsProviderError("Manual SMS API 服务地址未配置")
+    return urljoin(base.rstrip("/") + "/", path.lstrip("/"))
+
+
+def _manual_headers(*, idempotency_key: str | None = None, api_key: str | None = None) -> dict:
+    api_key = str(api_key if api_key is not None else getattr(_cfg, "MANUAL_SMS_API_KEY", "") or "").strip()
+    if not api_key:
+        raise SmsProviderError("Manual SMS API 密钥不能为空")
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    return headers
+
+
+def _manual_error_message(data, text: str) -> str:
+    if isinstance(data, dict):
+        for key in ("error", "message", "detail", "reason", "error_code", "code"):
+            value = data.get(key)
+            if isinstance(value, (str, int, float)) and str(value).strip():
+                return str(value).strip()
+        nested = data.get("guidance")
+        if isinstance(nested, dict):
+            for key in ("detail", "action", "title"):
+                if str(nested.get(key) or "").strip():
+                    return str(nested[key]).strip()
+    return str(text or "").strip()[:200]
+
+
+def _request_manual(
+    http: CurlSession,
+    method: str,
+    path: str,
+    *,
+    idempotency_key: str | None = None,
+    api_key: str | None = None,
+) -> dict:
+    """调用 Manual SMS API；429 按 Retry-After 有界等待，同一 POST 复用幂等键。"""
+    headers = _manual_headers(idempotency_key=idempotency_key, api_key=api_key)
+    for attempt in range(3):
+        resp = http.request(method.upper(), _manual_url(path), headers=headers)
+        text = (resp.text or "").strip()
+        try:
+            data = resp.json()
+        except Exception:
+            try:
+                data = json.loads(text)
+            except (TypeError, ValueError):
+                data = None
+        if resp.status_code == 429 and attempt < 2:
+            try:
+                retry_after = float(resp.headers.get("Retry-After") or 1)
+            except (TypeError, ValueError, OverflowError):
+                retry_after = 1
+            from core.task_control import sleep as _task_sleep
+            _task_sleep(max(0.5, min(10.0, retry_after)))
+            continue
+        if resp.status_code == 401:
+            raise SmsProviderError("Manual SMS API 密钥无效、已轮换或账户已停用")
+        message = _manual_error_message(data, text)
+        combined = f"{message} {text}".lower()
+        if resp.status_code in (402, 409) and any(word in combined for word in (
+            "quota", "balance", "余额", "额度", "insufficient", "no_balance",
+        )):
+            raise SmsNoBalanceError(f"Manual SMS API 余额或额度不足：{message or resp.status_code}")
+        if resp.status_code == 409 and any(word in combined for word in (
+            "number", "inventory", "号码", "库存", "no_numbers",
+        )):
+            raise SmsNoNumbersError(f"Manual SMS API 暂无可用号码：{message or resp.status_code}")
+        if resp.status_code not in (200, 201, 202):
+            raise SmsProviderError(f"Manual SMS API HTTP {resp.status_code}: {message or '请求失败'}")
+        if not isinstance(data, dict):
+            raise SmsProviderError("Manual SMS API 响应不是有效 JSON 对象")
+        return data
+    raise SmsProviderError("Manual SMS API 请求频率受限，请稍后重试")
+
+
+def _manual_lease(data: dict) -> dict:
+    lease = data.get("lease") if isinstance(data, dict) else None
+    if not isinstance(lease, dict) and isinstance(data, dict):
+        item = data.get("item")
+        lease = item if isinstance(item, dict) else data
+    return lease if isinstance(lease, dict) else {}
+
+
+def get_manual_sms_balance(http: CurlSession | None = None, *, api_key: str | None = None) -> dict:
+    """只读查询 Manual SMS API 的余额/额度与活动租约，不创建号码。"""
+    own_http = http is None
+    http = http or _http()
+    try:
+        return _request_manual(http, "GET", "/me", api_key=api_key)
+    finally:
+        if own_http:
+            http.close()
+
+
+def summarize_manual_sms_balance(data: dict) -> dict:
+    """从兼容版本的 /me 返回中提取可展示额度，不返回号码或验证码。"""
+    aliases = {
+        "total": {"total", "quota_total", "total_quota", "quota_limit", "total_count", "limit"},
+        "remaining": {"remaining", "quota_remaining", "remaining_quota", "remaining_count", "balance", "credits"},
+        "available": {"available", "quota_available", "available_quota", "available_count", "usable"},
+        "used": {"used", "consumed", "quota_used", "used_quota", "quota_consumed"},
+        "reserved": {"reserved", "quota_reserved", "reserved_quota"},
+    }
+    found: dict[str, object] = {}
+    active_count = None
+
+    def visit(value, parent: str = ""):
+        nonlocal active_count
+        if isinstance(value, dict):
+            for key, item in value.items():
+                low = str(key).strip().lower()
+                if active_count is None and low in {"active_leases", "leases", "active"} and isinstance(item, list):
+                    active_count = len(item)
+                if isinstance(item, (str, int, float)) and not isinstance(item, bool):
+                    for label, names in aliases.items():
+                        if label not in found and low in names:
+                            found[label] = item
+                if isinstance(item, (dict, list)):
+                    visit(item, low)
+        elif isinstance(value, list):
+            for item in value:
+                if isinstance(item, (dict, list)):
+                    visit(item, parent)
+
+    visit(data)
+    if active_count is not None:
+        found["active_leases"] = active_count
+    return found
 
 
 class _TigerApiError(SmsProviderError):
@@ -521,6 +658,55 @@ def acquire_number(
     own_http = http is None
     http = http or _http()
     try:
+        if _provider() == "manual":
+            rotated = getattr(_MANUAL_NEXT, "value", None)
+            if isinstance(rotated, tuple) and len(rotated) == 2:
+                _MANUAL_NEXT.value = None
+                activation_id, phone = rotated
+                logger.info("[SMS:Manual] 复用换号后的同一租约：id=%s, phone=+%s", activation_id, phone)
+                return str(activation_id), str(phone)
+            request_id = str(uuid.uuid4())
+            created = _request_manual(
+                http,
+                "POST",
+                "/leases",
+                idempotency_key=request_id,
+            )
+            lease = _manual_lease(created)
+            activation_id = str(lease.get("job_id") or created.get("job_id") or "").strip()
+            if not activation_id:
+                raise SmsProviderError("Manual SMS API 创建租约响应缺少 lease.job_id")
+            logger.info("[SMS:Manual] 租约已受理：id=%s，等待号码就绪", activation_id)
+            try:
+                deadline = time.time() + 60
+                from core.task_control import sleep as _task_sleep
+                while time.time() < deadline:
+                    check_stop_requested()
+                    current = _request_manual(http, "GET", f"/leases/{quote(activation_id, safe='')}")
+                    lease = _manual_lease(current)
+                    status = str(lease.get("status") or "").strip().lower()
+                    raw_phone = str(lease.get("phone") or "").strip()
+                    phone = raw_phone.removeprefix("+").replace(" ", "").replace("-", "")
+                    if lease.get("phone_ready") is True and phone.isascii() and phone.isdigit():
+                        _ACQUIRED_AT[activation_id] = time.time()
+                        _MANUAL_LAST_PHONE[activation_id] = phone
+                        logger.info("[SMS:Manual] 取号成功：id=%s, phone=+%s", activation_id, phone)
+                        return activation_id, phone
+                    if status in {"error", "cancelled", "complete"}:
+                        message = _manual_error_message(lease, "") or status
+                        raise SmsNoNumbersError(f"Manual SMS API 未能分配号码：{message}")
+                    if lease.get("needs_phone_change") is True:
+                        message = str(lease.get("recovery_message") or "当前租约需要换号")
+                        raise SmsNoNumbersError(f"Manual SMS API {message}")
+                    _task_sleep(1)
+                raise SmsNoNumbersError("Manual SMS API 等待号码超过 60 秒，未分配号码且不扣额度")
+            except Exception:
+                try:
+                    _release_manual_number(activation_id, http=http)
+                except Exception:
+                    logger.warning("[SMS:Manual] 取号中断后释放租约失败：id=%s", activation_id)
+                raise
+
         if _provider() == "tiger":
             service_code = str(service or _cfg.SMS_SERVICE).strip()
             if service_code.lower() in ("openai", "chatgpt"):
@@ -738,6 +924,23 @@ def wait_for_sms_code(
                 _task_sleep(interval)
                 continue
 
+            if provider == "manual":
+                current = _request_manual(http, "GET", f"/leases/{quote(str(activation_id), safe='')}")
+                lease = _manual_lease(current)
+                code = str(lease.get("sms_code") or "").strip()
+                if code and code not in (exclude_codes or ()):
+                    logger.info("[SMS:Manual] 第 %s 轮收到验证码", round_no)
+                    return code
+                status = str(lease.get("status") or "").strip().lower()
+                if status in {"error", "cancelled", "complete"}:
+                    message = _manual_error_message(lease, "") or status
+                    raise SmsProviderError(f"Manual SMS API 租约已结束但没有验证码：{message}")
+                if lease.get("needs_phone_change") is True:
+                    message = str(lease.get("recovery_message") or "当前租约需要换号")
+                    raise SmsProviderError(f"Manual SMS API {message}")
+                _task_sleep(interval)
+                continue
+
             if provider == "tiger":
                 data = _request_tiger(http, {"action": "getStatusV2", "id": activation_id})
                 if not isinstance(data, dict) or type(data.get("verificationType")) is not int or data["verificationType"] not in (0, 1):
@@ -787,6 +990,31 @@ def wait_for_sms_code(
 # 改状态
 # ============================================================
 
+def _release_manual_number(activation_id: str, http: CurlSession | None = None) -> dict:
+    activation_id = str(activation_id or "").strip()
+    if not activation_id:
+        raise SmsProviderError("Manual SMS API release 缺少 job_id")
+    own_http = http is None
+    http = http or _http()
+    try:
+        data = _request_manual(
+            http,
+            "POST",
+            f"/leases/{quote(activation_id, safe='')}/release",
+            idempotency_key=str(uuid.uuid4()),
+        )
+        logger.info("[SMS:Manual] 已提交释放租约：id=%s", activation_id)
+        _ACQUIRED_AT.pop(activation_id, None)
+        _MANUAL_LAST_PHONE.pop(activation_id, None)
+        rotated = getattr(_MANUAL_NEXT, "value", None)
+        if isinstance(rotated, tuple) and rotated and str(rotated[0]) == activation_id:
+            _MANUAL_NEXT.value = None
+        return data
+    finally:
+        if own_http:
+            http.close()
+
+
 def set_status(activation_id: str, status: int, http: CurlSession | None = None) -> str:
     """
     设置激活状态（setStatus）。
@@ -798,6 +1026,15 @@ def set_status(activation_id: str, status: int, http: CurlSession | None = None)
     own_http = http is None
     http = http or _http()
     try:
+        if _provider() == "manual":
+            # 此 API 在租约创建后自动监听短信；收到验证码时服务端自动结算。
+            # status=1/3/6 不需要额外回写，取消由 cancel() 调 release。
+            if int(status) in (1, 3, 6):
+                return "OK"
+            if int(status) == 8:
+                _release_manual_number(activation_id, http=http)
+                return "OK"
+            raise SmsProviderError(f"Manual SMS API 不支持状态 {status}")
         if _provider() in ("l", "h"):
             logger.debug("[SMS:%s] 本地平台不使用 handler_api 状态设置 id=%s status=%s", _provider(), activation_id, status)
             return "OK"
@@ -819,6 +1056,12 @@ def set_status(activation_id: str, status: int, http: CurlSession | None = None)
 
 def complete(activation_id: str, http: CurlSession | None = None) -> None:
     """标记激活完成（status=6）。失败只告警不抛，避免影响主流程。"""
+    if _provider() == "manual":
+        # sms_code 到达时服务端已经结算，不能再 release 或创建新租约。
+        logger.info("[SMS:Manual] 已完成 id=%s", activation_id)
+        _ACQUIRED_AT.pop(activation_id, None)
+        _MANUAL_LAST_PHONE.pop(activation_id, None)
+        return
     if _provider() == "l":
         logger.info(f"[SMS:L] 已完成 id={activation_id}")
         _ACQUIRED_AT.pop(activation_id, None)
@@ -918,6 +1161,71 @@ def _cancel_tiger_sync(activation_id: str, base: str, api_key: str) -> None:
         http.close()
 
 
+def _change_manual_number(activation_id: str, http: CurlSession) -> tuple[str, str]:
+    """按 Manual SMS API 契约在同一 job_id 内换号，等待新号码就绪。"""
+    activation_id = str(activation_id or "").strip()
+    if not activation_id:
+        raise SmsProviderError("Manual SMS API change 缺少 job_id")
+    previous_phone = _MANUAL_LAST_PHONE.get(activation_id, "")
+    data = _request_manual(
+        http,
+        "POST",
+        f"/leases/{quote(activation_id, safe='')}/change",
+        idempotency_key=str(uuid.uuid4()),
+    )
+    deadline = time.time() + 60
+    from core.task_control import check_stop_requested, sleep as _task_sleep
+    while True:
+        lease = _manual_lease(data)
+        job_id = str(lease.get("job_id") or activation_id).strip()
+        raw_phone = str(lease.get("phone") or "").strip()
+        phone = raw_phone.removeprefix("+").replace(" ", "").replace("-", "")
+        if (lease.get("phone_ready") is True and phone.isascii() and phone.isdigit()
+                and (not previous_phone or phone != previous_phone)):
+            _ACQUIRED_AT[job_id] = time.time()
+            _MANUAL_LAST_PHONE[job_id] = phone
+            logger.info("[SMS:Manual] 同租约换号成功：id=%s, phone=+%s", job_id, phone)
+            return job_id, phone
+        status = str(lease.get("status") or "").strip().lower()
+        if status in {"error", "cancelled", "complete"}:
+            message = _manual_error_message(lease, "") or status
+            raise SmsNoNumbersError(f"Manual SMS API 换号失败：{message}")
+        if time.time() >= deadline:
+            raise SmsNoNumbersError("Manual SMS API 同租约换号超过 60 秒仍未就绪")
+        check_stop_requested()
+        _task_sleep(1)
+        data = _request_manual(http, "GET", f"/leases/{quote(job_id, safe='')}")
+
+
+def rotate(activation_id: str, http: CurlSession | None = None) -> None:
+    """为下一次重试换号；Manual 复用 job_id，其余平台保持原释放行为。"""
+    if _provider() != "manual":
+        cancel(activation_id, http)
+        return
+    own_http = http is None
+    http = http or _http()
+    try:
+        _MANUAL_NEXT.value = _change_manual_number(activation_id, http)
+    except Exception as exc:
+        from core.registration_service import StopRequested
+        if isinstance(exc, StopRequested):
+            _MANUAL_NEXT.value = None
+            try:
+                _release_manual_number(activation_id, http=http)
+            except Exception:
+                logger.warning("[SMS:Manual] 停止任务时释放租约失败：id=%s", activation_id)
+            raise
+        logger.warning("[SMS:Manual] 同租约换号失败，释放后允许下一轮新建：id=%s, %s", activation_id, exc)
+        _MANUAL_NEXT.value = None
+        try:
+            _release_manual_number(activation_id, http=http)
+        except Exception as release_exc:
+            logger.warning("[SMS:Manual] 换号失败后的租约释放也失败：id=%s, %s", activation_id, release_exc)
+    finally:
+        if own_http:
+            http.close()
+
+
 def cancel(activation_id: str, http: CurlSession | None = None, background: bool = True) -> None:
     """
     取消激活（status=8），释放号码避免白扣费。
@@ -930,6 +1238,14 @@ def cancel(activation_id: str, http: CurlSession | None = None, background: bool
 
     失败只告警不抛，不影响主流程。
     """
+    if _provider() == "manual":
+        try:
+            _release_manual_number(activation_id, http=http)
+        except Exception as exc:
+            logger.warning("[SMS:Manual] 释放租约失败（不影响主流程）：id=%s, %s", activation_id, exc)
+        finally:
+            _ACQUIRED_AT.pop(activation_id, None)
+        return
     if _provider() == "tiger":
         args = (activation_id, _cfg.TIGER_SMS_API_BASE, _cfg.TIGER_SMS_API_KEY)
         if background:

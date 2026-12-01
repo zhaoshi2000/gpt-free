@@ -3076,6 +3076,53 @@ def create_app(auth_code: str | None = None) -> Flask:
         except Exception:
             return jsonify({"ok": False, "error": "Tiger SMS 目录查询失败，请检查网络后重试"}), 502
 
+    @app.get("/api/sms/manual/balance")
+    def api_manual_sms_balance():
+        """使用已保存的密钥只读查询余额，不创建号码、不扣额度。"""
+        from core.sms_provider import (
+            SmsProviderError,
+            get_manual_sms_balance,
+            summarize_manual_sms_balance,
+        )
+        try:
+            raw = get_manual_sms_balance()
+            return jsonify({"ok": True, "summary": summarize_manual_sms_balance(raw)})
+        except SmsProviderError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        except Exception:
+            logger.exception("Manual SMS API 余额查询失败")
+            return jsonify({"ok": False, "error": "Manual SMS API 余额查询失败，请检查网络后重试"}), 502
+
+    @app.post("/api/sms/manual/setup")
+    def api_manual_sms_setup():
+        """保存唯一必填的 API Key、切换通道并立即验证余额接口。"""
+        data = request.get_json(silent=True) or {}
+        api_key = str(data.get("api_key") or "").strip()
+        if not api_key:
+            return jsonify({"ok": False, "error": "请输入 Manual SMS API 密钥"}), 400
+        try:
+            from core.sms_provider import get_manual_sms_balance, summarize_manual_sms_balance
+            # 先验证，不把无效密钥写进 .env，也不切换当前接码通道。
+            raw = get_manual_sms_balance(api_key=api_key)
+            config_editor.update_config({
+                "MANUAL_SMS_API_KEY": api_key,
+                "SMS_PROVIDER": "manual",
+            })
+            import config as _config_pkg
+            _config_pkg.reload_all()
+            return jsonify({
+                "ok": True,
+                "provider": "manual",
+                "summary": summarize_manual_sms_balance(raw),
+                "message": "Manual SMS API 密钥已保存并启用",
+            })
+        except Exception as exc:
+            from core.sms_provider import SmsProviderError
+            if isinstance(exc, SmsProviderError):
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            logger.exception("Manual SMS API 设置失败")
+            return jsonify({"ok": False, "error": "Manual SMS API 设置失败，请检查网络后重试"}), 502
+
     @app.get("/api/mailcode/catalog")
     def api_mailcode_catalog():
         """使用已保存的服务配置查询商品及余额，不购买邮箱。"""

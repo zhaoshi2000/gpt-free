@@ -296,6 +296,7 @@ cp .env.example .env
 - `REMAIL_API_KEY`（`EMAIL_SOURCE=remail` 时）
 - `CPA_MANAGEMENT_KEY`
 - `SMS_API_KEY`
+- `MANUAL_SMS_API_KEY`
 - `L_ADMIN_AUTH_CODE`
 - `H_ADMIN_AUTH_CODE`
 
@@ -683,7 +684,7 @@ CODEX_OAUTH_DRIVER = "same_as_registration"  # 可选 protocol / roxy / cloak / 
 接码配置在 `config/codex.py`：
 
 ```python
-SMS_PROVIDER = "l"        # 可选 grizzly / smsbower / tiger / l / h
+SMS_PROVIDER = "l"        # 可选 manual / grizzly / smsbower / tiger / l / h
 SMS_API_KEY = "你的 GrizzlySMS key"  # 仅 GrizzlySMS 需要
 SMS_SERVICE = "openai"
 SMS_COUNTRY = "国家代码"
@@ -697,6 +698,12 @@ SMS_POLL_INTERVAL = 5
 H_API_BASE = "http://localhost:8788"
 H_ADMIN_AUTH_CODE = "你的H后台授权码"
 ```
+
+Manual SMS API 在 WebUI「接码平台 → Manual SMS API」中只需输入账户专属 API Key，
+再点击「保存密钥并启用」。服务地址固定为
+`https://cdk.sms688.cc/api/v1/manual-sms`，保存成功后会立即显示余额/额度。
+该通道始终轮询同一个 `job_id`；重试换号调用 `/change`，最终停止才调用 `/release`，
+不会用重复创建租约代替换号。
 
 Tiger SMS 在 WebUI「接码平台 → Tiger SMS」填写密钥，并将通用接码通道设为 `tiger`；也可在 `.env` 配置：
 

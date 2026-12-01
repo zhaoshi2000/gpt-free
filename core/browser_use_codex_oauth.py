@@ -1410,7 +1410,10 @@ def _do_phone_verification_if_present(page) -> None:
             logger.warning("[Codex][BrowserUse] 手机验证失败（%s/%s）：%s", attempt, max_retries, last_error)
             if activation_id:
                 try:
-                    sms_provider.cancel(activation_id, http)
+                    if attempt < max_retries:
+                        sms_provider.rotate(activation_id, http)
+                    else:
+                        sms_provider.cancel(activation_id, http)
                 except Exception:
                     pass
             if attempt >= max_retries:
