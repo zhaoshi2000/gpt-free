@@ -9,7 +9,7 @@ from core.registration_service import StopRequested
 from tests.test_protocol_registration_alignment import Response, session
 
 
-SECRET = 'JBSWY3DPEHPK3PXP'
+SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
 
 
 class RegistrationInlineTwofaTests(unittest.TestCase):

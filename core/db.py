@@ -2796,10 +2796,15 @@ def import_registered_email_accounts(records: list[dict], source: str | None) ->
 
 
 def claim_next_outlook() -> dict | None:
-    """原子领取一个可用 Outlook 账号并标记为 used。"""
+    """原子领取 Outlook 账号；未尝试邮箱优先，失败回收邮箱轮换到队尾。"""
     with _LOCK:
-        rows = sorted(_load_outlook(), key=lambda x: int(x.get("id") or 0))
-        row = next((r for r in rows if r.get("status") == "available"), None)
+        rows = _load_outlook()
+        available = [r for r in rows if r.get("status") == "available"]
+        row = min(available, key=lambda r: (
+            1 if str(r.get("used_at") or "").strip() else 0,
+            str(r.get("used_at") or ""),
+            int(r.get("id") or 0),
+        ), default=None)
         if row is None:
             return None
         row["status"] = "used"
@@ -2810,16 +2815,14 @@ def claim_next_outlook() -> dict | None:
 
 
 def release_outlook(email: str, status: str = "available", note: str | None = None) -> None:
-    """把账号状态改回 available，或标记为 used/failed/disabled。"""
+    """回收账号；available 保留最近领取时间，使失败账号排到未尝试账号之后。"""
     with _LOCK:
         rows = _load_outlook()
         row = _find_by_email(rows, email)
         if row is None:
             return
         row["status"] = status
-        if status == "available":
-            row["used_at"] = None
-        elif status in ("used", "failed", "disabled"):
+        if status in ("used", "failed", "disabled"):
             row["used_at"] = row.get("used_at") or _now()
         if note is not None:
             row["note"] = note

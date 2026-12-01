@@ -79,18 +79,14 @@ def _normalize_proxy(proxy: str | None) -> str | None:
         return None
     low = text.lower()
     if low.startswith(("http://", "https://", "socks5://", "socks5h://", "socks4://", "socks4a://")):
-        # Camoufox stores the proxy-pool *target* on the account.  With a
-        # local mixed proxy (the common 127.0.0.1:7897 setup), the target may
-        # be labelled ``socks5://`` even though that port only exposes the
-        # HTTP CONNECT interface.  Browser automation succeeds through its
-        # relay, while the protocol-only 2FA session fails during TLS with
-        # curl error 35.  Keep remote SOCKS proxies untouched and normalize
-        # only loopback mixed-port targets for this 2FA path.
+        # Local DNS may resolve ChatGPT to an unreachable/fake IP.  Keep
+        # SOCKS5 but resolve at the proxy, as the browser relay does.  A
+        # loopback SOCKS port is not necessarily an HTTP mixed port.
         try:
             parsed = urlparse(text)
             host = (parsed.hostname or "").strip().lower()
-            if host in {"127.0.0.1", "localhost", "::1"} and parsed.scheme.lower() in {"socks4", "socks4a", "socks5", "socks5h"}:
-                return urlunparse(parsed._replace(scheme="http"))
+            if host in {"127.0.0.1", "localhost", "::1"} and parsed.scheme.lower() == "socks5":
+                return urlunparse(parsed._replace(scheme="socks5h"))
         except Exception:
             pass
         return text
@@ -102,25 +98,18 @@ def _resolve_twofa_proxy(proxy: str | None):
     mode = str(getattr(_twofa_cfg, "TWOFA_PROXY_MODE", "saved") or "saved").strip().lower()
     if mode not in {"saved", "pool"}:
         raise ValueError(f"TWOFA_PROXY_MODE={mode!r} 无效，可选 saved / pool")
-    if mode == "pool":
-        from core.proxy_chain import open_proxy_pool_proxy
-        transport, relay = open_proxy_pool_proxy(None)
-        # A Camoufox registration can persist the local mixed-port target
-        # (for example ``socks5://127.0.0.1:7897``).  Normalize that target
-        # before the protocol client opens TLS; remote SOCKS endpoints remain
-        # unchanged by _normalize_proxy.
-        return _normalize_proxy(transport) or None, relay, "pool"
-    target = _normalize_proxy(proxy)
+    target = _normalize_proxy(proxy) if mode == "saved" else None
+    source = "saved" if target else "pool"
     if not target:
-        # 没有可复用的目标代理时交给 BrowserSession 从代理池选择；
-        # BrowserSession 会自行管理代理池链式中继生命周期。
-        return None, None, "pool"
+        from config.proxy import pick_proxy
+        target = _normalize_proxy(pick_proxy()) or ""
     from core.proxy_chain import open_proxy_pool_proxy
 
+    # Resolve once, including saved->pool fallback.  Passing None to
+    # BrowserSession would pick again and bypass normalization.  An empty
+    # string explicitly means direct; the caller owns any returned relay.
     transport, relay = open_proxy_pool_proxy(target)
-    if relay is None:
-        transport = _normalize_proxy(transport)
-    return transport, relay, "saved"
+    return transport or "", relay, source
 
 
 def is_running(acc_id: int) -> bool:

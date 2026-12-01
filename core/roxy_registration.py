@@ -1136,6 +1136,37 @@ def _wait_email_submit_next_state(driver, email: str, timeout: int = 18) -> str:
     return "email_page" if _is_email_login_page_still_present(driver) else "unknown"
 
 
+def _reset_chatgpt_auth_state(driver) -> None:
+    """复用 Roxy 窗口时隔离前一账号，仅清理 ChatGPT/OpenAI 登录站点。"""
+    try:
+        # Unload the old app first, so it cannot refresh its session while
+        # cookies are being removed.  Network commands use the attached
+        # target's context; Storage.clearDataForOrigin alone can miss Roxy's
+        # domain/partitioned cookies.
+        driver.get("about:blank")
+        auth_domains = {"chatgpt.com", "auth.openai.com", "auth0.openai.com", "openai.com"}
+        cookies = driver.execute_cdp_cmd("Network.getAllCookies", {}).get("cookies", [])
+        for cookie in cookies:
+            if str(cookie.get("domain") or "").lower().lstrip(".") not in auth_domains:
+                continue
+            params = {key: cookie[key] for key in ("name", "domain", "path")}
+            if cookie.get("partitionKey"):
+                params["partitionKey"] = cookie["partitionKey"]
+            driver.execute_cdp_cmd("Network.deleteCookies", params)
+        for origin in ("https://chatgpt.com", "https://auth.openai.com", "https://auth0.openai.com"):
+            driver.execute_cdp_cmd("Storage.clearDataForOrigin", {
+                "origin": origin, "storageTypes": "local_storage",
+            })
+    except Exception as exc:
+        raise RuntimeError("无法清理复用窗口的 ChatGPT 登录态，停止任务以避免账号串用") from exc
+    logger.info("[Roxy注册] 已清理 ChatGPT/OpenAI 登录态，保留其它站点及窗口配置")
+
+
+def _require_assigned_email(email: str) -> None:
+    if not str(email or "").strip():
+        raise RuntimeError("尚未分配邮箱，页面却已进入认证下一步；请清理窗口旧登录态后重试")
+
+
 def _submit_email_and_wait_next(
     driver,
     email: str | None,
@@ -1148,6 +1179,7 @@ def _submit_email_and_wait_next(
     for attempt in range(1, attempts + 1):
         advanced = _current_email_submit_next_state(driver)
         if advanced:
+            _require_assigned_email(current_email)
             if advanced == "login_password":
                 raise RuntimeError(f"邮箱提交后进入登录密码页，按已注册/不可用邮箱处理并停用: url={getattr(driver, 'current_url', '') or 'https://auth.openai.com/log-in/password'}")
             logger.info("%s 重试填写邮箱前发现页面已进入下一步：%s", _log_prefix(driver), advanced)
@@ -1165,6 +1197,7 @@ def _submit_email_and_wait_next(
                     raise RuntimeError("邮箱分配器返回了空邮箱地址")
                 _human_type_text(driver, email_input, current_email, clear=True)
         except _EmailFlowAdvanced as exc:
+            _require_assigned_email(current_email)
             if exc.state == "login_password":
                 raise RuntimeError(f"邮箱提交后进入登录密码页，按已注册/不可用邮箱处理并停用: url={getattr(driver, 'current_url', '') or 'https://auth.openai.com/log-in/password'}") from exc
             logger.info("%s 等待邮箱输入框期间页面已进入下一步：%s", _log_prefix(driver), exc.state)
@@ -1336,8 +1369,8 @@ def _wait_after_email_otp_submit(driver, timeout: int = 30) -> str:
     """提交 OTP 后等待页面离开验证码页。
 
     只有页面明确出现验证码错误（aria-invalid / 错误文案）才判定为无效；
-    网络慢时页面跳转可能超过 10s，超时后只要没有错误标记就按 accepted 处理，
-    避免把已提交成功的验证码误判为失败后误点“重新发送”把流程搞乱。
+    超时后仍停在验证码页则返回 stalled。页面没有错误提示并不代表验证码已
+    接受，不能继续进入资料页，否则会等待资料页超时并反复回收同一邮箱。
     """
     end = time.time() + timeout
     last = {}
@@ -1350,7 +1383,6 @@ def _wait_after_email_otp_submit(driver, timeout: int = 30) -> str:
         if invalid or (last.get('errors') or []):
             return 'invalid'
     if _is_email_verification_page(driver):
-        # 超时仍停留：若无明确错误标记，判定为提交成功、跳转缓慢，按 accepted 放行。
         has_error_mark = bool(last.get('errors')) or any(
             str(i.get('ariaInvalid') or '').lower() == 'true' for i in (last.get('inputs') or [])
         )
@@ -1358,11 +1390,21 @@ def _wait_after_email_otp_submit(driver, timeout: int = 30) -> str:
             logger.warning("%s[OTP] 提交后仍停留验证码页且存在错误标记，按验证码无效处理 snapshot=%s", _log_prefix(driver), last)
             return 'invalid'
         logger.warning(
-            "%s[OTP] 提交后 %ss 仍在验证码页但无错误标记，按跳转缓慢处理（accepted） snapshot=%s",
+            "%s[OTP] 提交后 %ss 仍在验证码页且无错误标记，判定提交卡住（stalled） snapshot=%s",
             _log_prefix(driver), timeout, last
         )
-        return 'accepted'
+        return 'stalled'
     return 'accepted'
+
+
+def _wait_after_email_otp_submit_with_retry(driver, timeout: int = 30, retry_timeout: int = 15) -> str:
+    """等待 OTP 跳转；卡住时原码再提交一次，仍卡住再交给上层重发。"""
+    outcome = _wait_after_email_otp_submit(driver, timeout=timeout)
+    if outcome != 'stalled':
+        return outcome
+    logger.warning("%s[OTP] 首次提交未离开验证码页，复用当前验证码再提交一次", _log_prefix(driver))
+    _click_continue(driver)
+    return _wait_after_email_otp_submit(driver, timeout=retry_timeout)
 
 
 def _click_continue(driver) -> None:
@@ -2425,6 +2467,7 @@ def run_roxy_registration(
             pass
         logger.info("[Roxy注册] 开始：%s，profile=%s", email, opened.profile_id)
 
+        _reset_chatgpt_auth_state(driver)
         otp_after_ts = time.time()
         logger.info("[Roxy注册] 打开登录页：https://chatgpt.com/auth/login")
         _safe_get(
@@ -2457,6 +2500,7 @@ def run_roxy_registration(
             attempts=3,
             email_supplier=_email_supplier_after_input,
         )
+        _require_assigned_email(email)
         _traffic_checkpoint()
         _check_manual_stop()
 
@@ -2523,7 +2567,7 @@ def run_roxy_registration(
             except Exception as exc:
                 logger.info("[Roxy注册][OTP] 未找到显式提交按钮，继续等待页面状态：%s", str(exc)[:120])
 
-            outcome = _wait_after_email_otp_submit(driver, timeout=30)
+            outcome = _wait_after_email_otp_submit_with_retry(driver, timeout=30, retry_timeout=15)
             _traffic_checkpoint()
             if outcome == 'accepted':
                 break

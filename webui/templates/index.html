@@ -2326,7 +2326,7 @@
           <button type="button" class="jobs-tb-btn jobs-tb-btn--good" id="btnDownloadSelectedTxtV2" disabled title="把选中账号的完整整行保存为 TXT 文件，每个账号一行">下载TXT</button>
           <button type="button" class="jobs-tb-btn jobs-tb-btn--good" id="btnDownloadSelectedFullExportV2" disabled title="把选中账号按“邮箱---邮箱接码API---密码---https://2fa.run/----2FA:密钥”格式导出为 TXT 文件">完整导出</button>
           <button type="button" class="jobs-tb-btn jobs-tb-btn--good" id="btnCopySelectedFullExportV2" disabled title="把选中账号的“邮箱---邮箱接码API---密码---https://2fa.run/----2FA:密钥”格式复制到剪贴板">复制完整导出</button>
-          <button type="button" class="jobs-tb-btn jobs-tb-btn--good" id="btnCopySelectedLoginCredentialsV2" disabled title="把选中账号按“邮箱---密码---2FA密钥”格式复制到剪贴板">复制登录凭据</button>
+          <button type="button" class="jobs-tb-btn jobs-tb-btn--good" id="btnCopySelectedLoginCredentialsV2" disabled title="邮箱----密码----2FA密钥，每个账号一行；跳过密码或密钥缺失的账号">批量复制邮箱/密码/2FA</button>
           <button type="button" class="jobs-tb-btn" id="btnArchiveSelectedAccountsV2" disabled title="归档选中的账号；默认账号列表将不再查询/显示这些账号">归档选中</button>
           <button type="button" class="jobs-tb-btn jobs-tb-btn--danger" id="btnDeleteSelectedAccountsV2" disabled title="删除选中的本地账号/token记录">删除</button>
           <button type="button" class="jobs-tb-btn jobs-tb-btn--danger" id="btnDeleteDeactivatedAccounts" onclick="deleteDeactivatedAccounts()" title="删除当前归档范围内全部已废账号，不限当前页；不受其他筛选影响">一键删除已废</button>
@@ -2864,12 +2864,13 @@ function jobsV2OpIcons() {
 }
 function showToast(t) { const el=$('#toast'); el.textContent=t; el.classList.add('show'); clearTimeout(showToast.t); showToast.t=setTimeout(()=>el.classList.remove('show'),1400); }
 async function copyText(text) {
-  if (!text) return;
+  if (!text) return false;
   try {
     if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
-    else { const a=document.createElement('textarea'); a.value=text; a.style.position='fixed'; a.style.opacity='0'; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); }
+    else { const a=document.createElement('textarea'); a.value=text; a.style.position='fixed'; a.style.opacity='0'; document.body.appendChild(a); try { a.select(); if (!document.execCommand('copy')) throw new Error('Clipboard unavailable'); } finally { a.remove(); } }
     showToast('已复制');
-  } catch(e) { showToast('复制失败'); }
+    return true;
+  } catch(e) { showToast('复制失败'); return false; }
 }
 async function api(url, opts) {
   const r = await fetch(url, opts);
@@ -3714,7 +3715,7 @@ function _tokenCellV2(r) {
 function _accountsV2MoreMenu(r) {
   const parts = [
     `<button type="button" data-account-copy-secret="copy_line" data-account-id="${esc(r.id)}">复制整行</button>`,
-    `<button type="button" data-account-copy-secret="login_credentials" data-account-id="${esc(r.id)}" title="复制邮箱、注册密码和 2FA 密钥">复制登录凭据</button>`,
+    `<button type="button" data-account-copy-secret="login_credentials" data-account-id="${esc(r.id)}" title="邮箱----密码----2FA密钥">复制邮箱/密码/2FA</button>`,
     `<button type="button" data-account-note="${esc(r.id)}" title="设置/清空该账号备注">备注</button>`,
     `<button type="button" data-account-change-email="${esc(r.id)}" title="从指定邮箱来源领取新邮箱并换绑">换绑邮箱</button>`,
     `<button type="button" data-account-change-email-log="${esc(r.id)}" title="查看最近一次邮箱换绑日志">换绑日志</button>`,
@@ -3982,7 +3983,7 @@ async function onAccountsBodyClick(e) {
     try {
       const value = await fetchOneAccountSecret(id, field);
       if (!value) { showToast('可复制内容为空'); return; }
-      copyText(value);
+      if (!await copyText(value)) return;
       showToast(
         field === 'access_token' ? 'Token 已复制' :
         field === 'codex_agent_token' ? 'Agent Token 已复制' :
@@ -4689,9 +4690,10 @@ async function copySelectedAccountLoginCredentials() {
   try {
     lines = await fetchAccountSecrets(ids, 'login_credentials');
   } catch(err) { showToast('复制登录凭据失败: ' + err.message); return; }
-  if (!lines.length) { showToast('选中账号没有可复制的登录凭据'); return; }
-  copyText(lines.join('\n'));
-  showToast(`已复制 ${lines.length} 个账号登录凭据`);
+  if (!lines.length) { showToast('没有完整凭据：请先设置账号密码并开启 2FA'); return; }
+  if (!await copyText(lines.join('\n'))) return;
+  const skipped = ids.length - lines.length;
+  showToast(`已复制 ${lines.length} 个账号（邮箱----密码----2FA密钥）` + (skipped ? `，跳过 ${skipped} 个资料不完整或已删除的账号` : ''));
 }
 
 async function downloadSelectedCpa() {

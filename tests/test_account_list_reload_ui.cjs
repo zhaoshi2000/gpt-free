@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 async function flush(){for(let i=0;i<16;i++)await Promise.resolve();}
 function harness(template) {
-  const source=fs.readFileSync(`webui/templates/${template}`, 'utf8');
+  const source=fs.readFileSync(`webui/templates/${template}`, 'utf8').replace(/\r\n/g, '\n');
   const loader=source.match(/async function loadAccounts\(\) \{[\s\S]*?\n\}\nasync function pollAccountPlanStatuses/)[0].replace(/\nasync function pollAccountPlanStatuses$/, '');
   const requests=[],renders=[],timers=new Map(),toasts=[];
   let nextTimer=0;
@@ -29,7 +29,7 @@ function harness(template) {
 (async()=>{
   for(const template of ['index.html','index_legacy.html']) {
     // 真实 api() 在响应头已到达、读取 body 时取消，也必须抛错，不能吞掉变成成功空对象。
-    const source=fs.readFileSync(`webui/templates/${template}`, 'utf8');
+    const source=fs.readFileSync(`webui/templates/${template}`, 'utf8').replace(/\r\n/g, '\n');
     const apiSource=source.match(/async function api\(url, opts\) \{[\s\S]*?\n\}/)[0];
     const controller=new AbortController();
     const apiContext=vm.createContext({fetch:async()=>({ok:true,json:async()=>{controller.abort();throw new Error('body aborted');}})});

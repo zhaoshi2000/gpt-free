@@ -184,9 +184,8 @@ def _account_secret_value(row: dict, field: str) -> str:
         password = _account_secret_value(row, "password")
         if password == "未设置":
             password = ""
-        return "---".join((
-            str(row.get("email") or "").strip(), password, str(row.get("totp_secret") or "").strip(),
-        ))
+        parts = (str(row.get("email") or "").strip(), password.strip(), str(row.get("totp_secret") or "").strip())
+        return "----".join(parts) if all(parts) else ""
     if field == "password":
         extra_raw = row.get("extra_json")
         extra = {}
@@ -197,6 +196,8 @@ def _account_secret_value(row: dict, field: str) -> str:
                 extra = {}
         elif isinstance(extra_raw, dict):
             extra = extra_raw
+        if not isinstance(extra, dict):
+            extra = {}
         return str(extra.get("registration_password") or row.get("registration_password") or "未设置")
     if field == "full_export":
         try:
@@ -482,7 +483,11 @@ def create_app(auth_code: str | None = None) -> Flask:
             value = _account_secret_value(acc, field)
         except ValueError as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
-        return jsonify({"ok": True, "id": acc_id, "field": field, "value": value})
+        if field == "login_credentials" and not value:
+            return jsonify({"ok": False, "error": "缺少邮箱、账号密码或 2FA 密钥，请先补全密码并开启 2FA"}), 400
+        response = jsonify({"ok": True, "id": acc_id, "field": field, "value": value})
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/api/accounts/secret-bulk")
     def api_accounts_secret_bulk():
@@ -517,8 +522,11 @@ def create_app(auth_code: str | None = None) -> Flask:
             if value:
                 values.append({"id": acc_id, "email": acc.get("email"), "value": value})
             else:
-                skipped.append({"id": acc_id, "email": acc.get("email"), "reason": "值为空"})
-        return jsonify({"ok": True, "field": field, "values": values, "count": len(values), "skipped": skipped})
+                reason = "缺少邮箱、账号密码或 2FA 密钥" if field == "login_credentials" else "值为空"
+                skipped.append({"id": acc_id, "email": acc.get("email"), "reason": reason})
+        response = jsonify({"ok": True, "field": field, "values": values, "count": len(values), "skipped": skipped})
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/api/accounts/<int:acc_id>/archive")
     def api_account_archive(acc_id: int):

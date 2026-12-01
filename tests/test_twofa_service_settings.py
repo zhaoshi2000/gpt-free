@@ -8,27 +8,62 @@ from core import twofa_service
 
 
 class TwofaServiceSettingsTests(unittest.TestCase):
-    def test_normalize_proxy_uses_http_for_loopback_mixed_port(self):
+    def test_normalize_proxy_uses_remote_dns_for_loopback_socks(self):
         self.assertEqual(
             twofa_service._normalize_proxy("socks5://127.0.0.1:7897"),
-            "http://127.0.0.1:7897",
+            "socks5h://127.0.0.1:7897",
         )
         self.assertEqual(
             twofa_service._normalize_proxy("socks5h://user:pass@localhost:7897"),
-            "http://user:pass@localhost:7897",
+            "socks5h://user:pass@localhost:7897",
         )
 
     def test_normalize_proxy_keeps_remote_socks_proxy(self):
         proxy = "socks5h://user:pass@proxy.example:443"
         self.assertEqual(twofa_service._normalize_proxy(proxy), proxy)
 
-    def test_pool_mode_normalizes_local_mixed_port(self):
+    def test_pool_mode_normalizes_target_before_opening_transport(self):
         with patch.object(twofa_service._twofa_cfg, "TWOFA_PROXY_MODE", "pool"), \
-             patch("core.proxy_chain.open_proxy_pool_proxy", return_value=("socks5://127.0.0.1:7897", None)):
-            transport, relay, source = twofa_service._resolve_twofa_proxy(None)
-        self.assertEqual(transport, "http://127.0.0.1:7897")
+             patch("config.proxy.pick_proxy", return_value="socks5://127.0.0.1:7897") as pick, \
+             patch("core.proxy_chain.open_proxy_pool_proxy", side_effect=lambda target: (target, None)) as open_proxy:
+            transport, relay, source = twofa_service._resolve_twofa_proxy("http://saved.example:8080")
+        pick.assert_called_once_with()
+        open_proxy.assert_called_once_with("socks5h://127.0.0.1:7897")
+        self.assertEqual(transport, "socks5h://127.0.0.1:7897")
         self.assertIsNone(relay)
         self.assertEqual(source, "pool")
+
+    def test_missing_saved_proxy_resolves_normalized_pool_once(self):
+        for saved in (None, "", "roxy:jp"):
+            with self.subTest(saved=saved), \
+                 patch.object(twofa_service._twofa_cfg, "TWOFA_PROXY_MODE", "saved"), \
+                 patch("config.proxy.pick_proxy", return_value="socks5://127.0.0.1:7897") as pick, \
+                 patch("core.proxy_chain.open_proxy_pool_proxy", side_effect=lambda target: (target, None)) as open_proxy:
+                result = twofa_service._resolve_twofa_proxy(saved)
+                self.assertEqual(result, ("socks5h://127.0.0.1:7897", None, "pool"))
+                pick.assert_called_once_with()
+                open_proxy.assert_called_once_with("socks5h://127.0.0.1:7897")
+
+    def test_empty_pool_is_explicit_direct_not_another_pool_selection(self):
+        with patch.object(twofa_service._twofa_cfg, "TWOFA_PROXY_MODE", "saved"), \
+             patch("config.proxy.pick_proxy", return_value=""), \
+             patch("core.proxy_chain.open_proxy_pool_proxy", return_value=("", None)) as open_proxy:
+            self.assertEqual(twofa_service._resolve_twofa_proxy(None), ("", None, "pool"))
+        open_proxy.assert_called_once_with("")
+
+    def test_saved_proxy_preserves_relay_and_does_not_pick_pool(self):
+        relay = object()
+        with patch.object(twofa_service._twofa_cfg, "TWOFA_PROXY_MODE", "saved"), \
+             patch("config.proxy.pick_proxy") as pick, \
+             patch("core.proxy_chain.open_proxy_pool_proxy", return_value=("http://127.0.0.1:45678", relay)) as open_proxy:
+            result = twofa_service._resolve_twofa_proxy("socks5://127.0.0.1:7897")
+        self.assertEqual(result, ("http://127.0.0.1:45678", relay, "saved"))
+        open_proxy.assert_called_once_with("socks5h://127.0.0.1:7897")
+        pick.assert_not_called()
+
+    def test_normalize_does_not_assume_every_loopback_proxy_speaks_http(self):
+        for proxy in ("socks4://127.0.0.1:1080", "http://127.0.0.1:7897", "socks5h://[::1]:1080"):
+            self.assertEqual(twofa_service._normalize_proxy(proxy), proxy)
 
     def test_executor_supports_runtime_configured_worker_count(self):
         settings = twofa_service.queue_settings()
