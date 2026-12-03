@@ -59,6 +59,54 @@ class WebUiOutlookImportTests(unittest.TestCase):
             self.assertEqual(row["refresh_token"], "refresh-token")
             self.assertEqual(row["status"], "available")
 
+    def test_webui_imports_supplier_six_field_file_format_as_recovery_email(self):
+        with tempfile.TemporaryDirectory() as td, patch.multiple(
+            db, **self._storage_patches(Path(td))
+        ):
+            client = create_app(auth_code="test-auth").test_client()
+            response = client.post(
+                "/api/outlook/import",
+                json={
+                    "source": "outlook",
+                    "text": (
+                        "卡号\n"
+                        "owner@outlook.test----mail-password----client-guid----refresh-placeholder----"
+                        "helper@pyyemail.test----helper-password\t\n"
+                    ),
+                },
+                headers={"X-Auth-Code": "test-auth"},
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json()["parsed"], 1)
+            row = db.get_outlook_by_email("owner@outlook.test")
+            self.assertEqual(row["recovery_email"], "helper@pyyemail.test")
+            self.assertEqual(row["recovery_password"], "helper-password")
+            self.assertNotIn("access_token", row)
+            self.assertNotIn("totp_secret", row)
+
+    def test_webui_imports_conventional_six_column_csv(self):
+        with tempfile.TemporaryDirectory() as td, patch.multiple(
+            db, **self._storage_patches(Path(td))
+        ):
+            client = create_app(auth_code="test-auth").test_client()
+            response = client.post(
+                "/api/outlook/import",
+                json={
+                    "source": "outlook",
+                    "text": (
+                        "email,password,clientId,refreshToken,recoveryEmail,recoveryPassword\n"
+                        "owner@outlook.test,mail-password,client-guid,refresh-placeholder,"
+                        "helper@pyyemail.test,helper-password\n"
+                    ),
+                },
+                headers={"X-Auth-Code": "test-auth"},
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json()["parsed"], 1)
+            row = db.get_outlook_by_email("owner@outlook.test")
+            self.assertEqual(row["recovery_email"], "helper@pyyemail.test")
+            self.assertEqual(row["recovery_password"], "helper-password")
+
     def test_webui_import_strips_clipboard_quote_from_email(self):
         with tempfile.TemporaryDirectory() as td, patch.multiple(
             db, **self._storage_patches(Path(td))

@@ -306,12 +306,14 @@ WebUI 配置页保存这些字段时会写入 `.env`（不是 config 源码）�
 
 ## 快速开始
 
-### WebUI 授权码
+### WebUI 账号密码登录
 
-WebUI 启动后，除 `/login` 外所有页面和 `/api/*` 接口都会校验授权码。推荐在 `.env` 中配置：
+WebUI 页面使用账号密码登录。请在本地 `.env` 中配置（`.env` 不提交到 GitHub）：
 
 ```dotenv
-WEBUI_AUTH_CODE=你的授权码
+WEBUI_USERNAME=你的账号
+WEBUI_PASSWORD=独立的强密码
+WEBUI_AUTH_CODE=仅供 API 使用的独立授权码
 ```
 
 也可以启动时直接传入：
@@ -320,7 +322,7 @@ WEBUI_AUTH_CODE=你的授权码
 python web.py --auth-code 你的授权码
 ```
 
-优先级：`--auth-code` > `.env`/环境变量。若都未设置，启动时会在日志中生成并打印本次临时授权码。接口调用可使用登录后的 Cookie，或传 `X-Auth-Code: <授权码>` / `Authorization: Bearer <授权码>`。
+页面登录只接受账号密码，不再接受授权码。API 仍可使用登录后的 Cookie，或传 `X-Auth-Code: <授权码>` / `Authorization: Bearer <授权码>`。授权码优先级：`--auth-code` > `.env`/环境变量；若未设置，启动时生成临时授权码。
 
 `WEBUI_SESSION_SECRET` 可选；未设置时会从固定授权码派生稳定的 Session 签名密钥，修改授权码后已有登录会自动失效。
 
@@ -341,6 +343,8 @@ email----password----clientId----refreshToken
 ```
 
 也可以在 WebUI 的「邮箱池」页面导入。
+
+> Microsoft 安全邮箱绑定另有独立的「Outlook 绑定」页面和专用绑定邮箱池；该邮箱池不会参与注册/取码。导入格式与使用说明见 [docs/outlook_binding_pools.md](docs/outlook_binding_pools.md)。
 
 #### 通用 API 邮箱
 

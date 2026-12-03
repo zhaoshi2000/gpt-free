@@ -8,11 +8,11 @@
     * { box-sizing: border-box; }
     html { max-width: 100%; overflow-x: clip; }
     :root {
-      --bg: #f8f9fa; --surface: #ffffff; --soft: #f7f9fc; --text: #172033;
+      --bg: #f3f6fc; --surface: #ffffff; --soft: #f8faff; --text: #172033;
       --muted: #667085; --line: #d9e2ec; --blue: #2563eb; --green: #16803c;
       --red: #c2413a; --amber: #b7791f;
       --page-max-width: none;
-      --page-gutter: 24px;
+      --page-gutter: 28px;
       --sidebar-width: 232px;
       --sidebar-accent: #3b66f5;
       --sidebar-accent-soft: #eef2ff;
@@ -68,16 +68,17 @@
       .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .stat strong { font-size: 18px; }
     }
-    main { width: calc(100% - var(--page-gutter) * 2); max-width: var(--page-max-width); min-width: 0; margin: 18px var(--page-gutter) 44px; display: grid; gap: 12px; }
+    main { width: calc(100% - var(--page-gutter) * 2); max-width: var(--page-max-width); min-width: 0; margin: 24px var(--page-gutter) 48px; display: grid; gap: 16px; }
     main > div:not(.hidden) { display: grid; gap: 18px; }
     section.card {
       min-width: 0; max-width: 100%; overflow: hidden;
-      border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
-      box-shadow: 0 8px 22px rgba(15,23,42,.06);
+      border: 1px solid #e2e8f0; border-radius: 14px; background: var(--surface);
+      box-shadow: 0 10px 28px rgba(30,58,138,.045);
     }
-    .head { padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--soft); }
+    .head { padding: 17px 20px; border-bottom: 1px solid #edf1f7; background: var(--soft); }
     .head p { margin-top: 4px; color: var(--muted); font-size: 12px; }
-    .body { padding: 16px; }
+    .body { padding: 20px; }
+    :is(button, input, select, textarea, a):focus-visible { outline: 3px solid rgba(59,102,245,.3); outline-offset: 2px; }
     label.fld { display: block; margin-bottom: 14px; font-size: 13px; font-weight: 700; }
     label.fld .hint { display: block; margin-top: 3px; color: var(--muted); font-weight: 400; font-size: 12px; }
     input, textarea, select {
@@ -2023,6 +2024,26 @@
       margin: 10px 0 0; max-width: 720px;
       font-size: 13px; line-height: 1.65; color: #909399;
     }
+    .binding-layout { display:grid; gap:16px; margin-top:16px; }
+    .binding-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+    .binding-card { background:#fff; border:1px solid #e7eaf0; border-radius:12px; padding:16px; box-shadow:0 2px 8px rgba(25,42,70,.035); }
+    .binding-card h2 { margin:0 0 8px; font-size:16px; color:#303133; }
+    .binding-card p, .binding-note { color:#7a8290; font-size:12px; line-height:1.6; margin:0 0 10px; }
+    .binding-card textarea { width:100%; min-height:116px; resize:vertical; border:1px solid #dcdfe6; border-radius:8px; padding:10px; font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; }
+    .binding-card input[type="text"], .binding-card input[type="number"] { border:1px solid #dcdfe6; border-radius:7px; padding:8px 10px; min-height:34px; }
+    .binding-toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+    .binding-toolbar label { display:flex; gap:6px; align-items:center; color:#606266; font-size:12px; }
+    .binding-pool-counts { display:flex; gap:10px; flex-wrap:wrap; margin:10px 0; }
+    .binding-count { border-radius:8px; padding:8px 10px; background:#f5f7fa; font-size:12px; color:#606266; }
+    .binding-table-wrap { overflow:auto; border:1px solid #ebeef5; border-radius:9px; background:#fff; }
+    .binding-table { width:100%; border-collapse:collapse; font-size:12px; }
+    .binding-table th,.binding-table td { text-align:left; padding:8px 10px; border-bottom:1px solid #f0f1f4; white-space:nowrap; }
+    .binding-table th { color:#909399; background:#fafbfc; font-weight:600; }
+    .binding-table tr:last-child td { border-bottom:0; }
+    .binding-warning { padding:11px 13px; border:1px solid #f2d49a; border-radius:9px; background:#fff9eb; color:#805b12; font-size:12px; line-height:1.6; }
+    .binding-code-box { border:1px solid #b9d4ff; border-radius:9px; background:#f4f8ff; padding:12px; }
+    .binding-log { max-height:220px; overflow:auto; white-space:pre-wrap; background:#151922; color:#d4d9e3; padding:12px; border-radius:9px; font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; }
+    @media (max-width:800px) { .binding-grid { grid-template-columns:1fr; } }
     @media (max-width: 700px) {
       .config-overview-v2 { padding: 18px 16px; }
       .config-overview-v2-title { font-size: 24px; }
@@ -2069,6 +2090,12 @@
         <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><path d="M22 6l-10 7L2 6"/>
       </svg>
       <span class="sidebar-item-label">邮箱池</span>
+    </button>
+    <button type="button" data-tab="outlook-binding" class="sidebar-item">
+      <svg class="sidebar-item-icon" viewBox="0 0 24 24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/><path d="M16 3v4M14 5h4"/>
+      </svg>
+      <span class="sidebar-item-label">Outlook 绑定</span>
     </button>
     <button type="button" data-tab="config" class="sidebar-item">
       <svg class="sidebar-item-icon" viewBox="0 0 24 24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -2521,6 +2548,53 @@
     </section>
   </div>
 
+  <!-- ============ Outlook 安全邮箱绑定：与注册邮箱池完全隔离 ============ -->
+  <div id="tab-outlook-binding" class="hidden">
+    <h1 class="register-title">Outlook 安全邮箱绑定</h1>
+    <div class="binding-layout">
+      <div class="binding-warning">仅用于你拥有或明确获授权管理的 Microsoft 账号。目标账号池与“绑定邮箱池”保存在独立数据库；绑定邮箱池不会出现在注册邮箱池、注册来源选择器或注册取码分配器中。任务使用可见浏览器；默认保留原安全邮箱，不修改账号密码。</div>
+      <div class="binding-grid">
+        <section class="binding-card">
+          <h2>目标 Outlook 账号</h2>
+          <p>可直接导入 CSV/TSV/TXT。支持供应商 6 段格式：<code>目标邮箱----登录密码----clientId----refreshToken----旧验证邮箱----旧邮箱密码</code>；也支持简式 <code>目标邮箱----登录密码[----旧验证邮箱----旧邮箱密码----旧邮箱IMAP主机----旧邮箱IMAP端口]</code>。只导入你有权管理的账号。</p>
+          <label class="binding-toolbar">选择表格文件 <input id="bindingTargetsFile" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"></label>
+          <textarea id="bindingTargetsInput" autocomplete="off" spellcheck="false" placeholder="account@outlook.com----账号密码"></textarea>
+          <div class="binding-toolbar"><button type="button" class="jobs-tb-btn jobs-tb-btn--primary" id="btnImportBindingTargets">导入目标账号</button><span id="bindingTargetsResult" class="binding-note"></span></div>
+        </section>
+        <section class="binding-card">
+          <h2>专用绑定邮箱池</h2>
+          <p>每行：<code>新验证邮箱----邮箱/IMAP密码</code>。可选追加：<code>----IMAP主机----端口</code>。此池只用于向 Outlook 添加安全邮箱并接收其确认码。</p>
+          <div class="binding-toolbar" style="margin:0 0 8px;"><label>默认 IMAP 主机 <input id="bindingImapHost" type="text" value="mail.astrogate.sbs"></label><label>端口 <input id="bindingImapPort" type="number" min="1" max="65535" value="993" style="width:82px"></label></div>
+          <label class="binding-toolbar">选择表格文件 <input id="bindingMailboxesFile" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"></label>
+          <textarea id="bindingMailboxesInput" autocomplete="off" spellcheck="false" placeholder="new-address@example.com----邮箱密码"></textarea>
+          <div class="binding-toolbar"><button type="button" class="jobs-tb-btn jobs-tb-btn--primary" id="btnImportBindingMailboxes">导入绑定邮箱</button><span id="bindingMailboxesResult" class="binding-note"></span></div>
+        </section>
+      </div>
+      <section class="binding-card">
+        <div class="binding-toolbar" style="margin-top:0;justify-content:space-between;">
+          <h2 style="margin:0">绑定队列</h2>
+          <div class="binding-toolbar" style="margin:0">
+            <label><input id="bindingRemoveOld" type="checkbox">成功后移除旧安全邮箱（高风险，默认关闭）</label>
+            <button type="button" class="jobs-tb-btn jobs-tb-btn--primary" id="btnStartOutlookBinding">开始绑定</button>
+            <button type="button" class="jobs-tb-btn jobs-tb-btn--danger" id="btnStopOutlookBinding" disabled>停止</button>
+            <button type="button" class="jobs-tb-btn" id="btnRefreshOutlookBinding">刷新</button>
+          </div>
+        </div>
+        <div class="binding-pool-counts" id="bindingPoolCounts"></div>
+        <div class="binding-table-wrap"><table class="binding-table"><thead><tr><th>目标账号</th><th>新安全邮箱</th><th>状态</th><th>说明</th></tr></thead><tbody id="bindingTasksBody"><tr><td colspan="4">加载中…</td></tr></tbody></table></div>
+      </section>
+      <section class="binding-card hidden" id="bindingManualCodeBox">
+        <h2>需要手动验证码</h2><p id="bindingManualPrompt" class="binding-note"></p>
+        <div class="binding-toolbar"><input id="bindingManualCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="输入验证码"><button type="button" class="jobs-tb-btn jobs-tb-btn--primary" id="btnSubmitBindingCode">提交验证码</button></div>
+      </section>
+      <section class="binding-card"><h2>运行日志</h2><pre class="binding-log" id="bindingLog">暂无日志</pre></section>
+      <section class="binding-card">
+        <h2>目标账号池状态</h2><div class="binding-table-wrap"><table class="binding-table"><thead><tr><th>账号</th><th>状态</th><th>最近说明</th></tr></thead><tbody id="bindingTargetsBody"></tbody></table></div>
+        <h2 style="margin-top:16px">绑定邮箱池状态</h2><div class="binding-table-wrap"><table class="binding-table"><thead><tr><th>邮箱</th><th>状态</th><th>分配目标</th><th>最近说明</th></tr></thead><tbody id="bindingMailboxesBody"></tbody></table></div>
+      </section>
+    </div>
+  </div>
+
   <!-- ============ 配置 ============ -->
   <div id="tab-config" class="hidden">
     <div class="config-overview-v2" id="configOverviewV2" aria-label="配置概览">
@@ -2618,8 +2692,13 @@
         <span>导入后默认视为「注册成功账号」（邮箱池标记已用，并出现在账号页，可直接批量补跑 Codex）</span>
       </label>
       <label class="outlook-import-field">
+        <span>从表格文件导入（CSV / TSV / TXT）</span>
+        <input id="outlookImportFileV2" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain">
+        <span class="outlook-import-hint">支持每行一条 4 段 Outlook OAuth，或 6 段“邮箱----密码----clientId----refreshToken----恢复邮箱----恢复邮箱密码”。文件只会在点击下方“导入”时发送到本机服务。</span>
+      </label>
+      <label class="outlook-import-field">
         <span>邮箱素材</span>
-        <textarea id="importTextV2" placeholder="Outlook OAuth: email----password----clientId----refreshToken&#10;Outlook 密码登录: email----password----recoveryEmail----recoveryPassword"></textarea>
+        <textarea id="importTextV2" placeholder="Outlook OAuth: email----password----clientId----refreshToken&#10;含恢复邮箱: email----password----clientId----refreshToken----recoveryEmail----recoveryPassword&#10;Outlook 密码登录: email----password----recoveryEmail----recoveryPassword"></textarea>
       </label>
     </div>
     <div class="outlook-import-foot">
@@ -2673,6 +2752,7 @@ let JOB_STATUS_COUNTS = {};
 let jobsRenderSignature = '';
 const JOB_SELECTED = new Set();
 let activeLogJob = null, logTimer = null, jobsTimer = null;
+let outlookBindingTimer = null;
 
 // ---------- 分页状态 ----------
 const PAGERS = {
@@ -2887,9 +2967,130 @@ function debounce(fn, wait=250) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), wait); };
 }
 
+// ---------- Outlook 安全邮箱绑定：独立数据库与专用邮箱池 ----------
+const BINDING_STATUS_LABELS = {
+  available:'可用', queued:'排队中', running:'处理中', reserved:'已预留', used:'已绑定/已消耗',
+  success:'成功', completed:'已完成', partial:'部分完成', failed:'失败', login_unconfirmed:'登录未确认',
+  proxy_unavailable:'代理不可用', stopped:'已停止', stopping:'停止中', cancelled:'已取消',
+  interrupted:'中断待核对'
+};
+function bindingStatus(v) { return esc(BINDING_STATUS_LABELS[v] || v || '-'); }
+function bindingCountLine(title, counts) {
+  const entries = Object.entries(counts || {});
+  const total = entries.reduce((sum, [, n]) => sum + Number(n || 0), 0);
+  return `<span class="binding-count"><b>${esc(title)}</b>：${total} 条` + entries.map(([s,n]) => ` · ${bindingStatus(s)} ${Number(n||0)}`).join('') + `</span>`;
+}
+async function loadOutlookBinding() {
+  try {
+    const s = await api('/api/outlook-binding/state');
+    const c = s.counts || {};
+    $('#bindingPoolCounts').innerHTML = bindingCountLine('目标账号池', c.targets) + bindingCountLine('专用绑定邮箱池', c.mailboxes);
+    const tasks = s.tasks || [];
+    $('#bindingTasksBody').innerHTML = tasks.length ? tasks.map(t => `<tr><td>${esc(t.account_email)}</td><td>${esc(t.new_recovery_email)}</td><td>${bindingStatus(t.status)}</td><td>${esc(t.message || '')}</td></tr>`).join('') : '<tr><td colspan="4">当前没有任务记录</td></tr>';
+    $('#bindingTargetsBody').innerHTML = (s.targets || []).length ? s.targets.map(t => `<tr><td>${esc(t.email)}</td><td>${bindingStatus(t.status)}</td><td>${esc(t.message || '')}</td></tr>`).join('') : '<tr><td colspan="3">暂无目标账号</td></tr>';
+    $('#bindingMailboxesBody').innerHTML = (s.mailboxes || []).length ? s.mailboxes.map(m => {
+      const target = (s.targets || []).find(t => Number(t.id) === Number(m.assigned_target_id));
+      return `<tr><td>${esc(m.email)}</td><td>${bindingStatus(m.status)}</td><td>${esc(target?.email || '')}</td><td>${esc(m.message || '')}</td></tr>`;
+    }).join('') : '<tr><td colspan="4">暂无绑定邮箱</td></tr>';
+    const run = s.run;
+    const active = ['queued','running','stopping'].includes(run?.status) && s.worker_alive;
+    $('#btnStartOutlookBinding').disabled = !!active;
+    $('#btnStopOutlookBinding').disabled = !active;
+    const manual = s.manual_code || {};
+    $('#bindingManualCodeBox').classList.toggle('hidden', !manual.waiting);
+    $('#bindingManualPrompt').textContent = manual.prompt || '';
+    $('#bindingLog').textContent = (s.logs || []).map(x => `${x.created_at} ${x.message}`).join('\n') || '暂无日志';
+    const log = $('#bindingLog'); log.scrollTop = log.scrollHeight;
+  } catch (e) {
+    const body = $('#bindingTasksBody');
+    if (body) body.innerHTML = `<tr><td colspan="4">加载失败：${esc(e.message)}</td></tr>`;
+  }
+}
+async function readBindingTableFile(event, textareaSelector, resultSelector) {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const result = $(resultSelector);
+  if (file.size > 5 * 1024 * 1024) {
+    if (result) result.textContent = '文件不能超过 5 MB。';
+    input.value = '';
+    return;
+  }
+  try {
+    const text = (await file.text()).replace(/^\uFEFF/, '');
+    $(textareaSelector).value = text;
+    const count = text.split(/\r?\n/).filter(line => line.trim()).length;
+    if (result) result.textContent = `已读取 ${file.name}（${count} 行）；点导入后才会发送到本机服务。`;
+  } catch (error) {
+    if (result) result.textContent = `读取失败：${error.message || '无法读取该文件'}`;
+  } finally {
+    input.value = '';
+  }
+}
+async function importOutlookBindingPool(kind) {
+  const targets = kind === 'targets';
+  const textEl = $(targets ? '#bindingTargetsInput' : '#bindingMailboxesInput');
+  const resultEl = $(targets ? '#bindingTargetsResult' : '#bindingMailboxesResult');
+  const button = $(targets ? '#btnImportBindingTargets' : '#btnImportBindingMailboxes');
+  const text = textEl.value.trim();
+  if (!text) { showToast('请先粘贴待导入内容'); return; }
+  button.disabled = true;
+  try {
+    const payload = targets ? {text} : {
+      text,
+      imap_host: $('#bindingImapHost').value.trim(),
+      imap_port: $('#bindingImapPort').value
+    };
+    const route = targets ? '/api/outlook-binding/import-targets' : '/api/outlook-binding/import-mailboxes';
+    const r = await api(route, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    textEl.value = '';
+    const fileInput = $(targets ? '#bindingTargetsFile' : '#bindingMailboxesFile');
+    if (fileInput) fileInput.value = '';
+    resultEl.textContent = `已导入 ${r.imported} 条，跳过 ${r.skipped} 条（重复或格式不完整）。`;
+    await loadOutlookBinding();
+    showToast('已导入到独立绑定池');
+  } catch(e) {
+    resultEl.textContent = `导入失败：${e.message}`;
+  } finally { button.disabled = false; }
+}
+$('#bindingTargetsFile').addEventListener('change', e => readBindingTableFile(e, '#bindingTargetsInput', '#bindingTargetsResult'));
+$('#bindingMailboxesFile').addEventListener('change', e => readBindingTableFile(e, '#bindingMailboxesInput', '#bindingMailboxesResult'));
+$('#btnImportBindingTargets').addEventListener('click', () => importOutlookBindingPool('targets'));
+$('#btnImportBindingMailboxes').addEventListener('click', () => importOutlookBindingPool('mailboxes'));
+$('#btnRefreshOutlookBinding').addEventListener('click', loadOutlookBinding);
+$('#btnStartOutlookBinding').addEventListener('click', async () => {
+  const removeOld = $('#bindingRemoveOld').checked;
+  const basicConfirm = confirm('将使用可见浏览器，把专用绑定邮箱池中的邮箱逐个添加到目标 Microsoft 账号的安全信息。请确认这些账号均由你本人拥有或已获授权管理。继续？');
+  if (!basicConfirm) return;
+  if (removeOld && !confirm('再次确认：成功添加并验证新邮箱后，将从 Microsoft 安全信息中移除旧邮箱。此操作可能影响账号恢复能力，继续吗？')) return;
+  const button = $('#btnStartOutlookBinding'); button.disabled = true;
+  try {
+    await api('/api/outlook-binding/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({remove_old:removeOld, confirm_remove_old:removeOld})});
+    await loadOutlookBinding();
+    showToast('绑定任务已启动');
+  } catch(e) { showToast('启动失败：' + e.message); button.disabled = false; }
+});
+$('#btnStopOutlookBinding').addEventListener('click', async () => {
+  if (!confirm('请求停止 Outlook 绑定队列？当前账号会在浏览器步骤的安全检查点停止。')) return;
+  try { await api('/api/outlook-binding/stop', {method:'POST'}); await loadOutlookBinding(); }
+  catch(e) { showToast('停止失败：' + e.message); }
+});
+$('#btnSubmitBindingCode').addEventListener('click', async () => {
+  const input = $('#bindingManualCode');
+  const code = input.value.trim();
+  if (!code) { showToast('请输入验证码'); return; }
+  try {
+    await api('/api/outlook-binding/manual-code', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({code})});
+    input.value = '';
+    showToast('验证码已提交');
+    await loadOutlookBinding();
+  } catch(e) { showToast('提交失败：' + e.message); }
+});
+$('#bindingManualCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnSubmitBindingCode').click(); });
+
 // ---------- Tab 切换 ----------
 function activateTab(tab, persist=true) {
-  const allowed = ['register','accounts','codex','outlook','config'];
+  const allowed = ['register','accounts','codex','outlook','outlook-binding','config'];
   if (!allowed.includes(tab)) tab = 'register';
   $$('nav button').forEach(x => x.classList.toggle('active', x.dataset.tab === tab));
   allowed.forEach(t => $('#tab-'+t).classList.toggle('hidden', t !== tab));
@@ -2897,6 +3098,7 @@ function activateTab(tab, persist=true) {
   if (tab === 'accounts') loadAccounts();
   if (tab === 'codex') loadCodex();
   if (tab === 'outlook') loadOutlook();
+  if (tab === 'outlook-binding') loadOutlookBinding();
   if (tab === 'config') loadConfig();
   if (tab === 'register') refreshJobs();
 }
@@ -5678,6 +5880,10 @@ function closeOutlookImportModal() {
   const wrap = $('#importSourceV2Wrap');
   if (wrap) wrap.classList.remove('open');
   modal.classList.add('hidden');
+  const ta = $('#importTextV2');
+  const file = $('#outlookImportFileV2');
+  if (ta) ta.value = '';
+  if (file) file.value = '';
   updateModalScrollLock();
 }
 function bindOutlookImportModal() {
@@ -5687,6 +5893,7 @@ function bindOutlookImportModal() {
   const closeBtn = $('#btnCloseOutlookImport');
   const cancelBtn = $('#btnCancelOutlookImport');
   const submitBtn = $('#btnSubmitOutlookImport');
+  const fileInput = $('#outlookImportFileV2');
   if (closeBtn) closeBtn.addEventListener('click', closeOutlookImportModal);
   if (cancelBtn) cancelBtn.addEventListener('click', closeOutlookImportModal);
   modal.addEventListener('click', (e) => {
@@ -5719,6 +5926,26 @@ function bindOutlookImportModal() {
     });
   }
   if (submitBtn) submitBtn.addEventListener('click', () => doImportOutlook());
+  if (fileInput) fileInput.addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const result = $('#importResultV2');
+    if (file.size > 5 * 1024 * 1024) {
+      if (result) result.innerHTML = '<div class="banner warn">单个导入文件不能超过 5 MB。</div>';
+      fileInput.value = '';
+      return;
+    }
+    try {
+      const text = (await file.text()).replace(/^\uFEFF/, '');
+      $('#importTextV2').value = text;
+      const count = text.split(/\r?\n/).filter(line => line.trim()).length;
+      if (result) result.innerHTML = `<div class="banner info">已读取 ${esc(file.name)}（${count} 行）。数据留在本机页面，点击“导入”后才会提交给本机服务。</div>`;
+    } catch (error) {
+      if (result) result.innerHTML = `<div class="banner warn">读取文件失败：${esc(error.message || '无法读取该文件')}</div>`;
+    } finally {
+      fileInput.value = '';
+    }
+  });
 }
 async function doImportOutlook() {
   const textEl = $('#importTextV2');
@@ -5749,6 +5976,8 @@ async function doImportOutlook() {
     const msg = `按 ${mode} 导入：解析 ${r.parsed} 行，新增 ${r.inserted}，跳过 ${r.skipped}${r.as_registered ? '；可到“账号”页选择后批量补跑 Codex' : ''}`;
     if (resultEl) resultEl.innerHTML = `<div class="banner info">${esc(msg)}</div>`;
     if (textEl) textEl.value = '';
+    const fileInput = $('#outlookImportFileV2');
+    if (fileInput) fileInput.value = '';
     setPoolSourceV2(source);
     setImportSourceV2(source);
     loadOutlook(); loadAccounts(); loadSummary();
@@ -7165,6 +7394,7 @@ activateTab(localStorage.getItem('gpt_console_active_tab') || 'register', false)
 jobsTimer = setInterval(() => { if (!$('#tab-register').classList.contains('hidden')) refreshJobs(); }, 10000);
 setInterval(loadSummary, 30000);
 setInterval(() => { if (!$('#tab-accounts').classList.contains('hidden')) pollAccountPlanStatuses(); }, 10000);
+outlookBindingTimer = setInterval(() => { if (!$('#tab-outlook-binding').classList.contains('hidden')) loadOutlookBinding(); }, 3000);
 </script>
 {% include 'promo_details.html' %}
 {% include 'account_inspections.html' %}

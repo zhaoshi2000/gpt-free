@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WebUI 授权码登录与接口鉴权。"""
+"""WebUI account login and API authorization-code authentication."""
 from __future__ import annotations
 
 import hmac
@@ -18,10 +18,12 @@ AUTH_ENV_KEYS = ("WEBUI_AUTH_CODE", "AUTH_CODE", "WEB_AUTH_CODE")
 _SESSION_KEY = "webui_auth_ok"
 _AUTH_CODE: str | None = None
 _GENERATED = False
+_LOGIN_USER = ""
+_LOGIN_PASSWORD = ""
 
 def init_auth(app: Any, *, auth_code: str | None = None) -> str:
     """初始化授权码和 Flask session。未显式配置时生成临时授权码。"""
-    global _AUTH_CODE, _GENERATED
+    global _AUTH_CODE, _GENERATED, _LOGIN_USER, _LOGIN_PASSWORD
 
     code = (auth_code or "").strip()
     if not code:
@@ -45,10 +47,13 @@ def init_auth(app: Any, *, auth_code: str | None = None) -> str:
         _GENERATED = False
 
     _AUTH_CODE = code
+    _LOGIN_USER = (os.getenv("WEBUI_USERNAME") or "").strip()
+    _LOGIN_PASSWORD = os.getenv("WEBUI_PASSWORD") or ""
+    if not _LOGIN_USER or not _LOGIN_PASSWORD:
+        logger.warning("WEBUI_USERNAME/WEBUI_PASSWORD 未完整配置，账号密码登录不可用")
     session_secret = os.getenv("WEBUI_SESSION_SECRET") or os.getenv("FLASK_SECRET_KEY")
     if not session_secret:
-        # 授权码来自 .env 时，用带命名空间的摘要生成稳定签名密钥；修改授权码会自然注销旧会话。
-        session_secret = hashlib.sha256(f"turb-gpt-webui-session:{code}".encode("utf-8")).hexdigest()
+        session_secret = hashlib.sha256(f"turb-gpt-webui-session:{code}:{_LOGIN_USER}:{_LOGIN_PASSWORD}".encode("utf-8")).hexdigest()
     app.secret_key = session_secret
     app.config.update(
         SESSION_COOKIE_HTTPONLY=True,
@@ -82,6 +87,10 @@ def code_is_valid(code: str) -> bool:
     return bool(expected) and bool(code) and hmac.compare_digest(str(code), expected)
 
 
+def credentials_are_valid(username: str, password: str) -> bool:
+    return bool(_LOGIN_USER and _LOGIN_PASSWORD) and hmac.compare_digest(str(username), _LOGIN_USER) and hmac.compare_digest(str(password), _LOGIN_PASSWORD)
+
+
 def request_is_authorized() -> bool:
     if session.get(_SESSION_KEY) is True:
         return True
@@ -97,7 +106,7 @@ def _wants_json() -> bool:
 
 def _unauthorized_response():
     if _wants_json():
-        return jsonify({"ok": False, "error": "未授权：请先登录或提供授权码"}), 401
+        return jsonify({"ok": False, "error": "未授权：请先登录或提供 API 授权码"}), 401
     return redirect(url_for("auth_login", next=request.path))
 
 
@@ -120,13 +129,14 @@ def register_auth_routes(app: Any) -> None:
         if not str(next_url).startswith("/") or str(next_url).startswith("//"):
             next_url = "/"
         if request.method == "POST":
-            code = (request.form.get("auth_code") or "").strip()
+            username = (request.form.get("username") or "").strip()
+            password = request.form.get("password") or ""
             remember = (request.form.get("remember") or "").strip().lower() in ("1", "true", "on", "yes")
-            if code_is_valid(code):
+            if credentials_are_valid(username, password):
                 session.permanent = remember
                 session[_SESSION_KEY] = True
                 return redirect(next_url)
-            error = "授权码错误"
+            error = "账号或密码错误"
         return render_template("login.html", error=error, next_url=next_url, login_url=url_for("auth_login"))
 
     @app.post("/logout", endpoint="auth_logout")

@@ -24,6 +24,7 @@ import pyotp
 from core import account_inspection_service, codex_retry_service, db, plan_check_service, extract_link_service, codex_agent_service, live_check_service, keepalive_service
 from webui.auth import init_auth, register_auth_routes
 from core import registration_service as svc
+from core import outlook_binding_service as outlook_binding
 from webui import config_editor
 
 logger = logging.getLogger(__name__)
@@ -330,6 +331,10 @@ def create_app(auth_code: str | None = None) -> Flask:
 
     init_auth(app, auth_code=auth_code)
     register_auth_routes(app)
+    # This mailbox store is intentionally separate from core.db's registration
+    # email_pool. Recover only runs left active by a prior process; the binding
+    # store keeps their assigned mailboxes reserved for manual verification.
+    outlook_binding.get_manager().recover_interrupted()
     with account_inspection_service.startup_recovery_guard() as can_recover:
         if can_recover:
             recovered_registration_jobs = db.recover_interrupted_registration_jobs()
@@ -1771,7 +1776,7 @@ def create_app(auth_code: str | None = None) -> Flask:
         source = (data.get("source") or data.get("type") or "").strip()
         if source not in ("outlook", "outlook_password", "generic_api", "imap"):
             return jsonify({"ok": False, "error": "导入时请选择具体类型：Outlook、通用 API 或通用 IMAP"}), 400
-        text = data.get("text") or ""
+        text = str(data.get("text") or "").lstrip("\ufeff")
         as_registered = bool(data.get("as_registered", False))
         imap_server = str(data.get("imap_server") or "").strip()
         try:
@@ -1789,11 +1794,12 @@ def create_app(auth_code: str | None = None) -> Flask:
         if source == "imap" and (not imap_server or not (1 <= imap_port <= 65535)):
             return jsonify({"ok": False, "error": "通用 IMAP 导入必须填写有效的服务器和端口"}), 400
         records = []
-        for line in text.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if source == "imap":
+        if source == "imap":
+            parsed_rows = []
+            for line in text.splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
                 if "----" in line:
                     parts = line.split("----", 1)
                 elif "====" in line:
@@ -1802,9 +1808,14 @@ def create_app(auth_code: str | None = None) -> Flask:
                     parts = line.split(":", 1)
                 else:
                     continue
-            else:
-                parts = line.split("----") if "----" in line else line.split("====")
-            parts = [p.strip() for p in parts]
+                parsed_rows.append([p.strip() for p in parts])
+        else:
+            # Supports pasted dashed rows plus CSV/TSV spreadsheets, including
+            # exports where each six-part Outlook record occupies one cell.
+            parsed_rows = outlook_binding.parse_table_rows(text)
+        for parts in parsed_rows:
+            if source != "imap" and (not parts or "@" not in str(parts[0])):
+                continue
             if source == "generic_api":
                 if len(parts) < 2:
                     continue
@@ -1856,19 +1867,27 @@ def create_app(auth_code: str | None = None) -> Flask:
                 continue
             if len(parts) < 4:
                 continue
-            records.append({
+            record = {
                 "email": parts[0],
                 "password": parts[1],
                 "client_id": parts[2],
                 "refresh_token": parts[3],
-                "access_token": parts[4] if len(parts) > 4 else "",
-                "totp_secret": parts[5] if len(parts) > 5 else "",
-            })
+            }
+            if len(parts) >= 6 and "@" in parts[4] and "@" not in parts[5]:
+                # Outlook mail-pool export: OAuth fields followed by the
+                # recovery mailbox and its password (not AT/TOTP fields).
+                record["recovery_email"] = parts[4]
+                record["recovery_password"] = parts[5]
+            else:
+                # Keep the legacy optional access_token / TOTP import format.
+                record["access_token"] = parts[4] if len(parts) > 4 else ""
+                record["totp_secret"] = parts[5] if len(parts) > 5 else ""
+            records.append(record)
         if not records:
             need = ("2 段：邮箱----取码地址" if source == "generic_api" else
                     "邮箱----IMAP密码 或 邮箱:IMAP密码" if source == "imap" else
-                    "4 段：email----password----clientId----refreshToken")
-            return jsonify({"ok": False, "error": f"未解析到有效邮箱行（需 {need}，---- 或 ==== 分隔）"}), 400
+                    "4 段 OAuth 或 6 段 email----password----clientId----refreshToken----恢复邮箱----恢复邮箱密码")
+            return jsonify({"ok": False, "error": f"未解析到有效邮箱行（需 {need}；支持 CSV/TSV 表格）"}), 400
         if as_registered:
             inserted, skipped = db.import_registered_email_accounts(
                 records, source="outlook" if source == "outlook_password" else source
@@ -2042,6 +2061,68 @@ def create_app(auth_code: str | None = None) -> Flask:
             "deleted_count": len(deleted),
             "skipped": skipped,
         })
+
+    # ----------------------------------------------------------
+    # Outlook security-email binding (isolated pools; never used by registration)
+    # ----------------------------------------------------------
+    @app.get("/api/outlook-binding/state")
+    def api_outlook_binding_state():
+        return jsonify(outlook_binding.get_manager().state())
+
+    @app.post("/api/outlook-binding/import-targets")
+    def api_outlook_binding_import_targets():
+        data = request.get_json(silent=True) or {}
+        text = str(data.get("text") or "")
+        if len(text) > 1_000_000:
+            return jsonify({"ok": False, "error": "单次导入不能超过 1 MB"}), 413
+        try:
+            result = outlook_binding.get_manager().import_targets(text)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify({"ok": True, **result})
+
+    @app.post("/api/outlook-binding/import-mailboxes")
+    def api_outlook_binding_import_mailboxes():
+        data = request.get_json(silent=True) or {}
+        text = str(data.get("text") or "")
+        if len(text) > 1_000_000:
+            return jsonify({"ok": False, "error": "单次导入不能超过 1 MB"}), 413
+        host = str(data.get("imap_host") or outlook_binding.DEFAULT_IMAP_HOST).strip()
+        try:
+            port = int(data.get("imap_port") or outlook_binding.DEFAULT_IMAP_PORT)
+            result = outlook_binding.get_manager().import_mailboxes(text, imap_host=host, imap_port=port)
+        except (TypeError, ValueError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify({"ok": True, **result})
+
+    @app.post("/api/outlook-binding/start")
+    def api_outlook_binding_start():
+        data = request.get_json(silent=True) or {}
+        remove_old = data.get("remove_old") is True
+        if remove_old and data.get("confirm_remove_old") is not True:
+            return jsonify({"ok": False, "error": "移除旧安全邮箱属于不可逆操作；请先显式确认。"}), 400
+        count = data.get("count")
+        try:
+            parsed_count = int(count) if count not in (None, "") else None
+            if parsed_count is not None and not 1 <= parsed_count <= 5000:
+                raise ValueError("任务数量必须在 1–5000 之间。")
+            result = outlook_binding.get_manager().start(remove_old=remove_old, count=parsed_count)
+        except (TypeError, ValueError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify(result)
+
+    @app.post("/api/outlook-binding/stop")
+    def api_outlook_binding_stop():
+        return jsonify(outlook_binding.get_manager().stop())
+
+    @app.post("/api/outlook-binding/manual-code")
+    def api_outlook_binding_manual_code():
+        data = request.get_json(silent=True) or {}
+        try:
+            outlook_binding.get_manager().submit_manual_code(data.get("code") or "")
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify({"ok": True})
 
     # ----------------------------------------------------------
     # 域名邮箱池（Cloudflare 域名邮箱模式）
